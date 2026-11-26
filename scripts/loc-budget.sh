@@ -421,7 +421,16 @@ fail=0
 # 5127 -> 5140: page names have five digits, as the image ids do; resume
 # deletes what a volume stored under names of another width (main._renamed),
 # so no volume holds two names for one page.
-check wrapper   "$(count packages/wrapper/src -name '*.py')" 5140
+# 5140 -> 5270: a pipeline that ends with an Export step for JSON publishes
+# htrflow's JSON for each page beside the XML. formats.py +74: the rule for
+# that one step (the converter's twin of it is pinned by a test) and which
+# files a run publishes. driver.py +15: the step is taken out before htrflow
+# builds, and the Exports and the page's files follow the run's formats.
+# store.py +14: the JSON is parsed, uploaded before the ALTO, listed and
+# deleted with the XML. viewer.py +11: its link in the download dialog.
+# config.py +11: Config.page_formats. main.py +5: the run's formats, handed
+# to the driver.
+check wrapper   "$(count packages/wrapper/src -name '*.py')" 5270
 # 1000 -> 1150 in Task 20G, which made every problem the converter reports a
 # sentence a campaign author can act on ("path/to/file.yaml: <what is wrong>
 # -- <what to write instead>") instead of pydantic's own phrasing over a
@@ -925,7 +934,9 @@ check wrapper   "$(count packages/wrapper/src -name '*.py')" 5140
 # +47: the marking and the rules for what is plainly two halves of one word;
 # the rest is the argument, its help (which says it takes word boxes) and
 # the Options field on their way to scale_alto.
-check converter "$(count packages/converter/src -name '*.py')" 7815
+# 7815 -> 7843: the one Export step a pipeline file may carry, the request
+# for JSON: last, with its format and nothing else (models._export_problem).
+check converter "$(count packages/converter/src -name '*.py')" 7843
 # 400 -> 420: Task 25 moved the per-volume budget to the pod's
 # activeDeadlineSeconds, and only the pod's status.reason can then tell a
 # deadline kill from a node drain -- projection._name_the_deadline is where
