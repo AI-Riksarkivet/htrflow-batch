@@ -404,6 +404,36 @@ def _steps_refusal(*steps) -> str:
 _BINARIZE = {"step": "Binarization"}
 
 
+_JSON_EXPORT = {"step": "Export", "settings": {"format": "json"}}
+EXPORT_CASES = [
+    [_BINARIZE],
+    [_BINARIZE, _JSON_EXPORT],
+    [_BINARIZE, {"step": "EXPORT", "settings": {"format": "Json"}}],
+    [_JSON_EXPORT],
+    [_JSON_EXPORT, _BINARIZE],
+    [_BINARIZE, _JSON_EXPORT, _JSON_EXPORT],
+    [_BINARIZE, {"step": "Export"}],
+    [_BINARIZE, {"step": "Export", "settings": None}],
+    [_BINARIZE, {"step": "Export", "settings": {"format": "alto"}}],
+    [_BINARIZE, {"step": "Export", "settings": {"format": "json", "dest": "o"}}],
+    [_BINARIZE, {"step": "Export", "settings": {"format": ["json"]}}],
+]
+
+
+@pytest.mark.parametrize("steps", EXPORT_CASES)
+def test_the_converter_and_the_wrapper_agree_on_the_export_step(steps):
+    """Two packages, no shared code, one rule (as for ``images:`` above): a
+    pipeline the converter renders and the wrapper then refuses fails every
+    volume of every campaign on it, and one the wrapper would run but the
+    converter refuses cannot be used at all."""
+    formats = pytest.importorskip("htrflow_batch.formats")
+    try:
+        runs = formats.json_export({"steps": steps}) in (True, False)
+    except ValueError:
+        runs = False
+    assert (models._export_problem(steps) is None) == runs
+
+
 @pytest.mark.parametrize("fmt", ["json", "JSON"])
 def test_a_pipeline_may_end_with_a_json_export_step(fmt):
     """JSON is the one format a pipeline asks for itself: an Export step for
