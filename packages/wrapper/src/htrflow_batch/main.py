@@ -156,7 +156,8 @@ def _default_factory(cfg: Config):
     # exports, never where the live one does.
     builds = iter(range(1, 1 << 30))
     out_dir = Path(cfg.workdir) / "outputs" / str(next(builds))
-    pipeline = driver.load_pipeline(cfg.pipeline_path, out_dir)
+    formats = cfg.page_formats
+    pipeline = driver.load_pipeline(cfg.pipeline_path, out_dir, formats)
     rebuild_failures = 0
 
     def process(image_path: Path):
@@ -169,7 +170,7 @@ def _default_factory(cfg: Config):
             log.warning("rebuilding the htrflow pipeline after a dead worker thread")
             out_dir = out_dir.with_name(str(next(builds)))
             try:
-                pipeline = driver.load_pipeline(cfg.pipeline_path, out_dir)
+                pipeline = driver.load_pipeline(cfg.pipeline_path, out_dir, formats)
             except Exception as e:
                 rebuild_failures += 1
                 if rebuild_failures >= MAX_REBUILD_FAILURES:
@@ -181,7 +182,11 @@ def _default_factory(cfg: Config):
             rebuild_failures = 0
         try:
             files = driver.process_page(
-                pipeline, image_path, out_dir, seconds=cfg.page_timeout_seconds
+                pipeline,
+                image_path,
+                out_dir,
+                seconds=cfg.page_timeout_seconds,
+                formats=formats,
             )
         except driver.PipelineDead as e:
             # Every later page would wait on the dead queue, so this pipeline
@@ -203,7 +208,7 @@ def _default_factory(cfg: Config):
                 base_revision=cfg.htrflow_base_revision,
             )
         except MalformedOutput as e:
-            # the stamp sees the ALTO only; the page's PAGE XML goes with it
+            # the stamp sees the ALTO only; the page's other files go with it
             raise MalformedOutput(str(e), files) from e
         return files
 

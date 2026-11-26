@@ -48,7 +48,9 @@ def test_default_factory_stamps_provenance_into_each_alto(cfg, monkeypatch):
     before the caller uploads it; PAGE XML is left alone."""
     from htrflow_batch import driver
 
-    monkeypatch.setattr(driver, "load_pipeline", lambda path, out_dir: "pipeline")
+    monkeypatch.setattr(
+        driver, "load_pipeline", lambda path, out_dir, formats: "pipeline"
+    )
     alto = (
         '<alto xmlns="http://www.loc.gov/standards/alto/ns-v4#"><Description>'
         "<MeasurementUnit>pixel</MeasurementUnit></Description>"
@@ -57,7 +59,7 @@ def test_default_factory_stamps_provenance_into_each_alto(cfg, monkeypatch):
     monkeypatch.setattr(
         driver,
         "process_page",
-        lambda pipeline, image_path, out_dir, seconds: _write_outputs(
+        lambda pipeline, image_path, out_dir, seconds, formats: _write_outputs(
             cfg, image_path.stem, alto=alto
         ),
     )
@@ -73,6 +75,33 @@ def test_default_factory_stamps_provenance_into_each_alto(cfg, monkeypatch):
     assert "image=docker.io/x@sha256:abc" in alto
     assert "htrflow-base=v0.2.6-35f48a7" in alto
     assert "htrflow-batch" not in files["page"].read_text()
+
+
+def test_default_factory_runs_the_driver_on_the_formats_of_the_run(
+    json_cfg, monkeypatch
+):
+    """A pipeline that asks for JSON: the Export is appended for it and the
+    page is not done without it, on the first build and on every rebuild."""
+    from htrflow_batch import driver
+
+    asked = []
+
+    def load_pipeline(path, out_dir, formats):
+        asked.append(("load", formats))
+        return "pipeline"
+
+    def process_page(pipeline, image_path, out_dir, seconds, formats):
+        asked.append(("page", formats))
+        return _write_outputs(json_cfg, image_path.stem)
+
+    monkeypatch.setattr(driver, "load_pipeline", load_pipeline)
+    monkeypatch.setattr(driver, "process_page", process_page)
+    monkeypatch.setattr(main_mod.provenance, "stamp_alto", lambda *a, **kw: None)
+
+    main_mod._default_factory(json_cfg)(Path("/img/00001.jpg"))
+
+    formats = ("json", "page", "alto")
+    assert asked == [("load", formats), ("page", formats)]
 
 
 def _put_done(s3, cfg, name: str, formats=("alto", "page")):
@@ -676,11 +705,13 @@ def test_default_factory_refuses_an_alto_it_cannot_stamp_with_both_files(
     the refusal carries the page's PAGE XML too, for the copy kept aside."""
     from htrflow_batch import driver
 
-    monkeypatch.setattr(driver, "load_pipeline", lambda path, out_dir: "pipeline")
+    monkeypatch.setattr(
+        driver, "load_pipeline", lambda path, out_dir, formats: "pipeline"
+    )
     monkeypatch.setattr(
         driver,
         "process_page",
-        lambda pipeline, image_path, out_dir, seconds: _write_outputs(
+        lambda pipeline, image_path, out_dir, seconds, formats: _write_outputs(
             cfg, image_path.stem, alto='<alto><String CONTENT="&"/></alto>'
         ),
     )
@@ -1638,7 +1669,7 @@ def test_default_factory_rebuilds_the_pipeline_after_a_dead_worker_thread(
 
     held = []
 
-    def load_pipeline(path, out_dir):
+    def load_pipeline(path, out_dir, formats):
         # what the dead pipeline still holds when the new one is built: the
         # models must be gone BEFORE a second set is loaded onto the same GPU
         held.append(built[0].segmentation.model if built else "first build")
@@ -1848,14 +1879,14 @@ def _dead_pipeline_pages(cfg, tmp_path, monkeypatch, rebuilds: list, pages: int)
 
     built = []
 
-    def load_pipeline(path, out_dir):
+    def load_pipeline(path, out_dir, formats):
         ok = rebuilds[len(built)]
         built.append(ok)
         if not ok:
             raise OSError("CUDA error: out of memory")
         return object()
 
-    def process_page(pipeline, image_path, out_dir, seconds=None):
+    def process_page(pipeline, image_path, out_dir, seconds=None, formats=None):
         raise driver.PipelineDead(f"page {image_path.stem}: worker thread died")
 
     monkeypatch.setattr(driver, "load_pipeline", load_pipeline)
@@ -1937,10 +1968,12 @@ def test_a_rebuilt_pipeline_exports_into_a_directory_of_its_own(cfg, monkeypatch
 
     built, used = [], []
     monkeypatch.setattr(
-        driver, "load_pipeline", lambda path, out_dir: built.append(out_dir) or out_dir
+        driver,
+        "load_pipeline",
+        lambda path, out_dir, formats: built.append(out_dir) or out_dir,
     )
 
-    def process_page(pipeline, image_path, out_dir, seconds):
+    def process_page(pipeline, image_path, out_dir, seconds, formats):
         used.append(out_dir)
         raise driver.PipelineDead("stalled")
 
@@ -1959,11 +1992,13 @@ def test_the_page_budget_reaches_the_driver(cfg, monkeypatch):
 
     seen = []
 
-    def process_page(pipeline, image_path, out_dir, seconds):
+    def process_page(pipeline, image_path, out_dir, seconds, formats):
         seen.append(seconds)
         raise driver.PipelineDead("stop here")
 
-    monkeypatch.setattr(driver, "load_pipeline", lambda path, out_dir: "pipeline")
+    monkeypatch.setattr(
+        driver, "load_pipeline", lambda path, out_dir, formats: "pipeline"
+    )
     monkeypatch.setattr(driver, "process_page", process_page)
     monkeypatch.setattr(driver, "release_pipeline", lambda pipeline: None)
     cfg = cfg.model_copy(update={"page_timeout_seconds": 42.0})
@@ -2266,3 +2301,78 @@ def test_hard_exit_exits_even_when_a_stream_will_not_flush(monkeypatch, real_har
     monkeypatch.setattr(os, "_exit", exits.append)
     real_hard_exit(143)
     assert exits == [143]
+
+
+# -- a pipeline that asks for JSON (formats.py) -------------------------------
+
+
+@pytest.fixture
+def json_env(env, tmp_path):
+    """``env`` on a pipeline file that ends with the Export step for JSON."""
+    Path(env["PIPELINE_PATH"]).write_text(
+        "steps:\n- step: Segmentation\n- step: Export\n  settings: {format: json}\n"
+    )
+    return env
+
+
+def _json_factory(failing: tuple[str, ...] = (), calls: list | None = None):
+    """ALTO, PAGE and JSON per page, but for the ``failing`` ones."""
+
+    def factory(c):
+        def process(path):
+            if calls is not None:
+                calls.append(path.stem)
+            if path.stem in failing:
+                raise RuntimeError("htrflow's Segmentation worker thread died")
+            files = _write_outputs(c, path.stem)
+            out = Path(c.workdir) / "outputs" / "json" / f"{path.stem}.json"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text('{"label": "%s"}' % path.stem)
+            return {"json": out} | files
+
+        return process
+
+    return factory
+
+
+def _json_keys(s3, cfg) -> list[str]:
+    return [k.rsplit("/", 1)[-1] for k in _keys(s3, cfg) if "/json/" in k]
+
+
+def test_a_run_on_a_pipeline_that_asks_for_json_publishes_each_pages(json_env, cfg, s3):
+    assert main(json_env, process_page_factory=_json_factory()) == EXIT_OK
+    assert _json_keys(s3, cfg) == ["00001.json", "00002.json", "00003.json"]
+    assert _get_json(s3, cfg, "json/00002.json") == {"label": "00002"}
+    assert _get_json(s3, cfg, "manifest.json")["results"]["00002"]["status"] == "ok"
+
+
+def test_a_run_that_asked_for_no_json_publishes_none(env, cfg, s3):
+    """Whatever the page loop is handed: the run's formats are the pipeline's."""
+    assert main(env, process_page_factory=_json_factory()) == EXIT_OK
+    assert _json_keys(s3, cfg) == []
+
+
+def test_a_page_whose_json_never_landed_is_redone_on_resume(json_env, cfg, s3):
+    _put_done(s3, cfg, "00001")  # the XML of a run that asked for no JSON
+    calls: list = []
+    assert main(json_env, process_page_factory=_json_factory(calls=calls)) == EXIT_OK
+    assert calls == ["00001", "00002", "00003"]
+    assert _json_keys(s3, cfg) == ["00001.json", "00002.json", "00003.json"]
+
+
+def test_a_done_page_with_its_json_is_skipped_on_resume(json_env, cfg, s3):
+    assert main(json_env, process_page_factory=_json_factory()) == EXIT_OK
+    calls: list = []
+    assert main(json_env, process_page_factory=_json_factory(calls=calls)) == EXIT_OK
+    assert calls == []
+
+
+def test_json_left_by_a_dead_attempt_goes_when_its_page_then_fails(json_env, cfg, s3):
+    """An attempt that died after the JSON's PUT and before the ALTO's left
+    the file alone in the bucket; the page fails on the retry, so nothing of
+    it may stay to be read as its result."""
+    s3.put_object(
+        Bucket=cfg.s3_bucket, Key="demo-v1/SE-RA-1234/json/00002.json", Body=b"{}"
+    )
+    assert main(json_env, process_page_factory=_json_factory(("00002",))) == EXIT_OK
+    assert _json_keys(s3, cfg) == ["00001.json", "00003.json"]
