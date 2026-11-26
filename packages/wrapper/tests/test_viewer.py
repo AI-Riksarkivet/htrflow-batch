@@ -355,3 +355,21 @@ def test_a_metadata_entry_without_a_label_or_value_is_left_out(cfg):
 def test_the_licence_is_the_first_plain_web_uri(cfg, p2_manifest, licence, rights):
     p2_manifest["license"] = licence
     assert _p2_viewer_manifest(cfg, p2_manifest).get("rights") == rights
+
+
+def test_a_canvas_offers_its_json_too_when_the_run_published_it(
+    sample_manifest, json_cfg
+):
+    """After the XML, which every run has: a pipeline that asked for JSON
+    (formats.py) lists it in UV's download dialog the same way."""
+    pages = pages_from_manifest(sample_manifest, width=2500)
+    m = build_viewer_manifest(json_cfg, sample_manifest, pages, {"00001": (2500, 3538)})
+    vol = "http://public/htr-results/demo-v1/SE-RA-1234"
+    rendering = m["items"][0]["rendering"]
+    assert [r["label"]["none"] for r in rendering] == [["ALTO"], ["PAGE"], ["JSON"]]
+    assert rendering[2] == {
+        "id": f"{vol}/json/00001.json",
+        "type": "Dataset",
+        "format": "application/json",
+        "label": {"none": ["JSON"]},
+    }

@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 
 from .config import Config
+from .formats import EXTENSION, JSON
 from .iiif import PageRef, painting_body
 
 
@@ -149,6 +150,27 @@ def build_viewer_manifest(
         src = page.canvas
         body = painting_body(src)
         canvas_id = f"{vol}/canvas/{page.name}"
+        # what UV's download dialog lists for the current page; it never
+        # reads seeAlso. Plain application/xml, since UV shows the
+        # format's subtype next to the label.
+        rendering = [
+            {
+                "id": f"{vol}/{fmt}/{page.name}.xml",
+                "type": "Text",
+                "format": "application/xml",
+                "label": {"none": [label]},
+            }
+            for fmt, label in (("alto", "ALTO"), ("page", "PAGE"))
+        ]
+        if JSON in cfg.page_formats:  # a pipeline that asked for it
+            rendering.append(
+                {
+                    "id": f"{vol}/{JSON}/{page.name}{EXTENSION[JSON]}",
+                    "type": "Dataset",
+                    "format": "application/json",
+                    "label": {"none": ["JSON"]},
+                }
+            )
         canvas = {
             "id": canvas_id,
             "type": "Canvas",
@@ -164,18 +186,7 @@ def build_viewer_manifest(
                     "label": {"none": ["ALTO"]},
                 }
             ],
-            # what UV's download dialog lists for the current page; it never
-            # reads seeAlso. Plain application/xml, since UV shows the
-            # format's subtype next to the label.
-            "rendering": [
-                {
-                    "id": f"{vol}/{fmt}/{page.name}.xml",
-                    "type": "Text",
-                    "format": "application/xml",
-                    "label": {"none": [label]},
-                }
-                for fmt, label in (("alto", "ALTO"), ("page", "PAGE"))
-            ],
+            "rendering": rendering,
             "items": [
                 {
                     "id": f"{canvas_id}/ap",
