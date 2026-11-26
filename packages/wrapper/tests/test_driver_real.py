@@ -12,6 +12,7 @@ package's conftest (moto is not installed there).
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -68,6 +69,34 @@ def test_from_config_appends_exports_and_runs_one_page(
     assert alto.tag.endswith("alto")
     pagexml = ET.fromstring(files["page"].read_bytes())
     assert pagexml.tag.endswith("PcGts")
+
+
+def test_a_pipeline_that_asks_for_json_gets_htrflows_own_for_the_page(
+    tmp_path, page, monkeypatch
+):
+    """The one Export step a pipeline file may carry (formats.py): htrflow
+    never sees it -- it has no dest -- and the wrapper's own Export writes the
+    page's tree as JSON beside the XML, a file store.upload_page can parse."""
+    monkeypatch.chdir(tmp_path)  # Binarization writes ./binarized
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(
+        "steps:\n  - step: Binarization\n  - step: Export\n"
+        "    settings: {format: json}\n"
+    )
+    out_dir = tmp_path / "outputs"
+    formats = ("json", "page", "alto")
+    pipeline = load_pipeline(str(path), out_dir, formats)
+    assert [type(s).__name__ for s in pipeline.steps] == [
+        "Binarization",
+        "Export",
+        "Export",
+        "Export",
+    ]
+
+    files = process_page(pipeline, page, out_dir, formats=formats)
+    assert set(files) == set(formats)
+    assert files["json"].name == "0001.json"
+    assert isinstance(json.loads(files["json"].read_bytes()), dict)
 
 
 def test_from_config_takes_a_path_and_rejects_export_steps(tmp_path):
@@ -361,3 +390,26 @@ def test_the_export_check_against_htrflows_own_steps_and_serializers(
             assert len(contents) == 4 and all(contents)
     finally:
         driver.release_steps(steps)
+
+
+def test_htrflows_json_holds_the_text_of_every_line_it_read(tmp_path, page):
+    """What a pipeline that asks for JSON gets (formats.py): the page's whole
+    tree through htrflow's own Json serializer -- regions, lines and their
+    text -- as one object ``store.upload_page`` can parse."""
+    from htrflow.pipeline.pipeline import Pipeline
+    from htrflow.pipeline.steps import Export, Segmentation, TextRecognition
+
+    from htrflow_batch import driver
+
+    out = tmp_path / "outputs"
+    formats = ("json", "page", "alto")
+    steps = [Segmentation(_Boxes()), Segmentation(_Boxes())]
+    steps.append(TextRecognition(_Reader()))
+    pipeline = Pipeline(steps + [Export(str(out / fmt), fmt) for fmt in formats])
+    try:
+        files = process_page(pipeline, page, out, formats=formats)
+    finally:
+        driver.release_steps(steps)
+    text = files["json"].read_text()
+    assert isinstance(json.loads(text), dict)
+    assert all(f'"line {n}"' in text for n in range(1, 5))
