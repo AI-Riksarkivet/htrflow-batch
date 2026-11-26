@@ -314,3 +314,19 @@ def test_the_default_lookahead_is_half_the_jobs_workdir():
     half = int(work["sizeLimit"].removesuffix("Gi")) * 1024**3 // 2
     default = Config.from_env(REQUIRED_ENV).lookahead_bytes
     assert default == LOOKAHEAD_BYTES == half
+
+
+def test_a_run_publishes_the_xml_formats_alto_last(tmp_path):
+    path = tmp_path / "pipeline.yaml"
+    path.write_text("steps:\n- step: Segmentation\n")
+    cfg = Config.from_env(dict(REQUIRED_ENV, PIPELINE_PATH=str(path)))
+    assert cfg.page_formats == ("page", "alto")
+
+
+def test_a_run_on_a_pipeline_that_asks_for_json_publishes_it_too(tmp_path):
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(
+        "steps:\n- step: Segmentation\n- step: Export\n  settings: {format: json}\n"
+    )
+    cfg = Config.from_env(dict(REQUIRED_ENV, PIPELINE_PATH=str(path)))
+    assert cfg.page_formats == ("json", "page", "alto")

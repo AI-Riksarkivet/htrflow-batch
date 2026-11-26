@@ -17,9 +17,12 @@ operator-facing, uses ``HTRFLOW_``.
 from __future__ import annotations
 
 import re
+from functools import cached_property
 from typing import Any, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+
+from . import formats
 
 
 class ConfigError(ValueError):
@@ -176,6 +179,14 @@ class Config(BaseModel):
             if all(p.startswith(("http://", "https://")) for p in parts):
                 return parts
         return urls
+
+    @cached_property
+    def page_formats(self) -> tuple[str, ...]:
+        """The files each page of this run publishes, in upload order: the
+        XML, and JSON first for a pipeline that asks for it (formats.py).
+        Read off the pipeline file once; what the file is refused for is the
+        load stage's to say."""
+        return formats.of_pipeline(self.pipeline_path)
 
     @property
     def volume_prefix(self) -> str:
