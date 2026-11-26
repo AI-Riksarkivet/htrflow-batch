@@ -148,7 +148,9 @@ the two-step starter in `examples/campaigns/pipelines/demo-v1.yaml`, produces
 file, but the file may be empty".
 
 The wrapper appends the two `Export` steps itself. It rejects a pipeline file
-that already contains one.
+that already contains one, with one exception: a last `Export` step with
+`format: json` asks for htrflow's JSON as a third file per page
+([Campaign YAML](../reference/campaign-yaml.md#json-beside-the-xml)).
 
 ## The two files
 

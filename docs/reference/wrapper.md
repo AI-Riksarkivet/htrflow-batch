@@ -238,7 +238,8 @@ termination message is the only evidence. Details in
 - a manifest that is not a JSON object, has no canvases, or has a canvas
   with no image, a malformed shape or a non-http(s) image URL
 - a bad pipeline: bad YAML, an unknown step or model class, a setting a
-  step does not take, an `Export` step, or a pinned revision a key beside
+  step does not take, an `Export` step other than the last one asking for
+  JSON, or a pinned revision a key beside
   `model_settings` overrides (the last two before any model is built)
 
 An exception that is also an `OSError` is never 13.
@@ -295,8 +296,9 @@ Source root: [`packages/wrapper/src/htrflow_batch/`](https://github.com/AI-Riksa
 | `stream.py` | The streaming loop. `PageStream` — the download stream, started when it is constructed, at most `LOOKAHEAD_PAGES` submitted ahead of the consumer, results in submission (manifest) order, `close()` cancels what is queued. `consume()` (`StreamStats`, `UploadOutage`) processes each page the moment it lands, uploads, rolling-deletes |
 | `progress.py` | `Progress` — writes `progress.json` after every page outcome and stage change, and republishes the interim `iiif.json` every 10 pages |
 | `provenance.py` | `stamp_alto` — appends the `htrflow-batch` `<Processing>` block (image digest, htrflow base revision, wrapper version) to an ALTO after Export, before upload |
-| `driver.py` | htrflow integration: build the pipeline from YAML (Export steps appended for `alto` and `page`), `process_page`, `htrflow_version` |
-| `store.py` | `ResultStore` — deterministic S3 keys, explicit content types, XML parsed before upload, `page` then `alto`, `done_pages()` (both formats), bounded boto timeouts, checksums only where an operation requires one and on DeleteObjects a Content-MD5 in place of the CRC32 botocore would send (what S3-compatible stores that predate flexible checksums accept), the run-log key |
+| `formats.py` | Which files a page publishes: ALTO and PAGE XML always, JSON for a pipeline that ends with an `Export` step for it (`json_export`, the one Export step a pipeline file may carry) |
+| `driver.py` | htrflow integration: build the pipeline from YAML (Export steps appended for `alto` and `page`, and for `json` when the pipeline asks), `process_page`, `htrflow_version` |
+| `store.py` | `ResultStore` — deterministic S3 keys, explicit content types, every file parsed before upload, `alto` last, `done_pages()` (every format of the run), bounded boto timeouts, checksums only where an operation requires one and on DeleteObjects a Content-MD5 in place of the CRC32 botocore would send (what S3-compatible stores that predate flexible checksums accept), the run-log key |
 | `synthetic.py` | `image_canvases` — the canvases of an `IMAGES` volume, one painting body per URL |
 | `viewer.py` | `build_viewer_manifest` — IIIF Presentation 3 manifest with ALTO annotation links (`iiif.json`) |
 | `logship.py` | `LogCapture` — tees stdout/stderr, redacts every URL appended to the buffer (`_append`) and every URL in the wrapper's own log records (`RedactingFormatter`), ships the buffer to S3 on an interval ([Events and signals](../how-it-works/signals.md)) |
