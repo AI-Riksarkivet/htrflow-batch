@@ -669,6 +669,44 @@ def _flat_text(steps: list) -> str | None:
     )
 
 
+def _export_problem(steps: list) -> str | None:
+    """The sentence refusing an Export step the wrapper will not run; ``None``
+    for a pipeline with none, or with the one it may carry.
+
+    The wrapper appends the ALTO and PAGE XML exports to every pipeline
+    itself and refuses a file that brings its own (3098). htrflow's JSON is
+    the one format a pipeline asks for: an Export step for it, last, with
+    nothing but its format -- where the file goes and how it is written are
+    the wrapper's (``driver.json_export`` is the same rule on its side).
+    htrflow lower-cases a step's name and its format."""
+    for i, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or str(step.get("step", "")).lower() != "export":
+            continue
+        settings = step.get("settings")
+        fmt = settings.get("format") if isinstance(settings, dict) else None
+        if not isinstance(fmt, str) or fmt.lower() != "json":
+            return (
+                f"has an Export step that is not for JSON (step {i}) — the "
+                "wrapper appends the ALTO and PAGE XML exports itself, and the "
+                'one Export step a pipeline may carry is "format: json", as '
+                "its last step; remove it"
+            )
+        extra = sorted(str(key) for key in settings if key != "format")
+        if extra:
+            return (
+                f"has an Export step with settings beside format (step {i}: "
+                f"{', '.join(extra)}) — the wrapper decides where the JSON "
+                "goes and how it is written; remove them"
+            )
+        if i != len(steps):
+            return (
+                f"has its JSON Export step before other steps (step {i}) — it "
+                "must be the last step: the JSON is of the finished page, like "
+                "the ALTO and PAGE XML; move it to the end"
+            )
+    return None
+
+
 #: htrflow's QualityPrediction step:
 #: an XGBoost model scores the page from features of the tree htrflow built.
 #: Its model is a joblib pickle -- loading it runs code -- so it comes from a
@@ -852,18 +890,8 @@ class Pipeline(BaseModel):
                 f'{", ".join(unnamable)}) — every entry starts "- step: <Name>", '
                 "the htrflow step it runs"
             )
-        # 3098: the wrapper appends its own Export steps and refuses a file
-        # that has one; htrflow resolves a step by its lower-cased name.
-        exports = [
-            i
-            for i, step in enumerate(v, 1)
-            if isinstance(step, dict) and str(step.get("step", "")).lower() == "export"
-        ]
-        if exports:
-            raise ValueError(
-                f"has an Export step (step {', '.join(map(str, exports))}) — the "
-                "wrapper appends the Export steps itself; remove it"
-            )
+        if why := _export_problem(v):
+            raise ValueError(why)
         stray = [
             f"step {i} ({step.get('step', '?')}): {', '.join(sorted(map(str, extra)))}"
             for i, step in enumerate(v, 1)
