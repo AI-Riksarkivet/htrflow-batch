@@ -1289,3 +1289,109 @@ def test_release_steps_logs_an_empty_cache_that_fails(monkeypatch, caplog):
     with caplog.at_level("DEBUG", logger="htrflow_batch"):
         driver.release_steps([SimpleNamespace(model="weights")])
     assert "torch.cuda.empty_cache failed" in caplog.text
+
+
+JSON_PIPELINE = (
+    "steps:\n  - step: Binarization\n  - step: Export\n    settings: {format: json}\n"
+)
+
+
+def test_a_json_export_step_is_the_wrappers_to_run_not_htrflows(tmp_path, fake_htrflow):
+    """The step in the file has no dest, so htrflow could not build it: the
+    file htrflow builds from has every step but that one, and both callers
+    (the warm-up builds too) get a pipeline."""
+    import yaml
+
+    seen: list = []
+
+    class Pipeline:
+        def __init__(self):
+            self.steps: list = []
+
+        @staticmethod
+        def from_config(path):
+            with open(path) as f:
+                seen.append(yaml.safe_load(f))
+            return Pipeline()
+
+    fake_htrflow(pipeline={"Pipeline": Pipeline}, steps={"Export": _Export})
+    pipeline_yaml = tmp_path / "pipeline.yaml"
+    pipeline_yaml.write_text(JSON_PIPELINE)
+
+    from htrflow_batch.driver import build_pipeline
+
+    build_pipeline(str(pipeline_yaml))
+
+    assert seen == [{"steps": [{"step": "Binarization"}]}]
+
+
+def test_load_pipeline_appends_an_export_for_every_format_asked_for(
+    tmp_path, fake_htrflow
+):
+    _inject_recording_fake_htrflow(fake_htrflow)
+    out_dir = tmp_path / "output"
+    pipeline_yaml = tmp_path / "pipeline.yaml"
+    pipeline_yaml.write_text(JSON_PIPELINE)
+
+    from htrflow_batch.driver import load_pipeline
+
+    pipeline = load_pipeline(str(pipeline_yaml), out_dir, ("json", "page", "alto"))
+
+    assert [(s.fmt, s.dest) for s in pipeline.steps] == [
+        ("json", str(out_dir / "json")),
+        ("page", str(out_dir / "page")),
+        ("alto", str(out_dir / "alto")),
+    ]
+
+
+class _WritingPipeline:
+    """Writes one file per format given, the way the Export steps do."""
+
+    def __init__(self, out_dir, written: dict[str, str]):
+        self.out_dir, self.written = out_dir, written
+
+    def run(self, document):
+        for fmt, name in self.written.items():
+            (self.out_dir / fmt).mkdir(parents=True, exist_ok=True)
+            (self.out_dir / fmt / name).write_text("{}" if fmt == "json" else "<x/>")
+        return document
+
+
+def test_process_page_returns_the_json_of_a_pipeline_that_asked_for_it(
+    tmp_path, fake_htrflow
+):
+    _inject_process_fakes(fake_htrflow)
+    out_dir = tmp_path / "outputs"
+    pipeline = _WritingPipeline(
+        out_dir, {"alto": "0001.xml", "page": "0001.xml", "json": "0001.json"}
+    )
+    image = tmp_path / "0001.jpg"
+    image.write_bytes(b"jpg")
+
+    from htrflow_batch.driver import process_page
+
+    files = process_page(pipeline, image, out_dir, formats=("json", "page", "alto"))
+
+    assert files == {
+        "json": out_dir / "json" / "0001.json",
+        "page": out_dir / "page" / "0001.xml",
+        "alto": out_dir / "alto" / "0001.xml",
+    }
+
+
+def test_a_page_whose_json_was_not_written_fails_and_leaves_nothing(
+    tmp_path, fake_htrflow
+):
+    """htrflow's Export only logs when a serializer gives it nothing: the page
+    must fail here, not publish as done with a format missing."""
+    _inject_process_fakes(fake_htrflow)
+    out_dir = tmp_path / "outputs"
+    pipeline = _WritingPipeline(out_dir, {"alto": "0001.xml", "page": "0001.xml"})
+    image = tmp_path / "0001.jpg"
+    image.write_bytes(b"jpg")
+
+    from htrflow_batch.driver import process_page
+
+    with pytest.raises(RuntimeError, match="no json output written"):
+        process_page(pipeline, image, out_dir, formats=("json", "page", "alto"))
+    assert [p for p in out_dir.rglob("*") if p.is_file()] == []
