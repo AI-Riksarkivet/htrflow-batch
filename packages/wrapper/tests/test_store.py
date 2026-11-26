@@ -488,3 +488,90 @@ def test_a_cleanup_that_fails_too_is_logged_and_the_store_error_raised(
         with pytest.raises(ConnectionError, match="SlowDown"):
             store.upload_page("0001", {"alto": alto, "page": page})
     assert "page 0001: partial upload not deleted; the resume clears it" in caplog.text
+
+
+def _json_page(tmp_path: Path, name: str = "0001", json: str = '{"label": "x"}'):
+    return {
+        "json": _mk(tmp_path, f"json/{name}.json", json),
+        "page": _mk(tmp_path, f"page/{name}.xml", "<PcGts/>"),
+        "alto": _mk(tmp_path, f"alto/{name}.xml", "<alto/>"),
+    }
+
+
+def _keys(s3, cfg) -> list[str]:
+    listed = s3.list_objects_v2(Bucket=cfg.s3_bucket).get("Contents", [])
+    return sorted(o["Key"].removeprefix("demo-v1/SE-RA-1234/") for o in listed)
+
+
+def test_a_pages_json_is_stored_beside_its_xml_and_before_the_alto(
+    json_cfg, s3, tmp_path, monkeypatch
+):
+    """ALTO still lands last: with it there, everything else is there."""
+    store = ResultStore(json_cfg)
+    order = []
+    real = store.client.put_object
+
+    def spy(**kw):
+        order.append(kw["Key"].split("/")[-2])
+        return real(**kw)
+
+    monkeypatch.setattr(store.client, "put_object", spy)
+    store.upload_page("0001", _json_page(tmp_path), "sha256:abc")
+
+    assert order == ["json", "page", "alto"]
+    obj = s3.get_object(
+        Bucket=json_cfg.s3_bucket, Key="demo-v1/SE-RA-1234/json/0001.json"
+    )
+    assert obj["ContentType"] == "application/json"
+    assert obj["Body"].read() == b'{"label": "x"}'
+    assert obj["Metadata"] == {"source-digest": "sha256:abc"}
+    assert store.done_pages() == {"0001"}
+
+
+def test_a_run_that_asked_for_json_refuses_a_page_without_it(json_cfg, s3, tmp_path):
+    store = ResultStore(json_cfg)
+    files = _json_page(tmp_path)
+    del files["json"]
+    with pytest.raises(ValueError, match="page 0001: missing json output"):
+        store.upload_page("0001", files)
+    assert _keys(s3, json_cfg) == []
+
+
+def test_json_that_does_not_parse_is_refused_before_any_put(json_cfg, s3, tmp_path):
+    store = ResultStore(json_cfg)
+    files = _json_page(tmp_path, json='{"label": ')
+    with pytest.raises(MalformedOutput, match="page 0001: json is not well-formed"):
+        store.upload_page("0001", files)
+    assert _keys(s3, json_cfg) == []
+
+
+def test_a_page_whose_json_is_gone_is_not_done(json_cfg, s3, tmp_path):
+    store = ResultStore(json_cfg)
+    store.upload_page("0001", _json_page(tmp_path))
+    s3.delete_object(Bucket=json_cfg.s3_bucket, Key="demo-v1/SE-RA-1234/json/0001.json")
+    assert store.done_pages() == set()
+    assert store.stored_pages()["json"] == set()
+
+
+def test_delete_pages_takes_the_json_with_the_xml(json_cfg, s3, tmp_path):
+    store = ResultStore(json_cfg)
+    for name in ("0001", "0002"):
+        store.upload_page(name, _json_page(tmp_path, name))
+    store.delete_pages({"0001"})
+    assert _keys(s3, json_cfg) == ["alto/0002.xml", "json/0002.json", "page/0002.xml"]
+
+
+def test_a_refused_pages_json_is_kept_under_its_own_name(json_cfg, s3, tmp_path):
+    store = ResultStore(json_cfg)
+    store.quarantine_page("0001", {"json": _mk(tmp_path, "json/0001.json", "{")})
+    assert _keys(s3, json_cfg) == ["failed/json/0001.json"]
+    assert store.quarantined_pages() == {"0001"}
+    store.delete_quarantined({"0001"})
+    assert _keys(s3, json_cfg) == []
+
+
+def test_a_run_that_asked_for_no_json_stores_none(cfg, s3, tmp_path):
+    """The file is not the run's to publish, whatever the page loop hands over."""
+    store = ResultStore(cfg)
+    store.upload_page("0001", _json_page(tmp_path))
+    assert _keys(s3, cfg) == ["alto/0001.xml", "page/0001.xml"]
