@@ -291,6 +291,9 @@ steps:                     # htrflow pipeline steps, passed through verbatim
           revision: …          # TrOCR, WordLevelTrOCR, Donut, DiT: the
                                # processor is a second download, pinned
                                # on its own
+  - step: Export               # optional, and only as the last step:
+    settings:                  # each page also publishes htrflow's JSON
+      format: json             # (see "JSON beside the XML" below)
 ```
 
 Rules enforced by `parse_pipeline` — a broken pipeline is reported as a
@@ -303,10 +306,41 @@ validation error and blocks rendering for every campaign that uses it:
 | `max_seconds:`, when set, is a positive integer | It becomes each pod's `activeDeadlineSeconds` for this pipeline's campaigns. A budget a volume cannot meet costs retries before the index fails |
 | `ttl_seconds_after_finished:`, when set, is a positive integer | It becomes the campaign Job's `ttlSecondsAfterFinished`: how long `completedIndexes` stays readable with `kubectl`. The campaign's record has no TTL |
 | `size:`, when set, is one of `converter.yaml`'s `sizes` | It becomes the wrapper's requests and limits, its `/work` and its flavor's node selector. Kueue would queue a pod it cannot place for ever |
-| `steps:` is a non-empty list, each entry `- step: <Name>`, with no `Export` step | Otherwise every volume fails in the wrapper. The wrapper appends the Export steps itself |
+| `steps:` is a non-empty list, each entry `- step: <Name>` | Otherwise every volume fails in the wrapper |
+| The only `Export` step is one for JSON: the last step, with `format: json` and no other setting | The wrapper appends the ALTO and PAGE XML Export steps itself and decides where every file goes. Any other `Export` step fails every volume in the wrapper (see [JSON beside the XML](#json-beside-the-xml)) |
 | A step that loads a model has only `model`, `model_settings` and `generation_settings` under `settings` | htrflow merges any other key over `model_settings`, so `revision: null` beside it would unpin the model |
 | A line reader (`model: TrOCR` or `PyLaia`) has at least two segmentation steps (`model: yolo` or `PPDocLayoutV3`) before it: regions, then the lines within them | ALTO and PAGE XML hold the text of a line only inside a region. Lines straight on the page are exported without their text (see below) |
 | No unknown key (`model_revision:` included; the pin lives in `steps`) | A stray key is a typo or a leftover |
+
+### JSON beside the XML
+
+Every page publishes ALTO and PAGE XML. A pipeline that ends with an
+`Export` step for JSON publishes htrflow's own JSON for each page as well,
+as `json/<page>.json` ([S3 layout](s3-layout.md)):
+
+```yaml
+  - step: Export
+    settings:
+      format: json
+```
+
+The JSON is the page as htrflow holds it: every region, line and word with
+its polygon, its text and its confidence scores, nested the way the
+pipeline's steps made them. It keeps what the XML templates have no place
+for.
+
+The step takes `format: json` and nothing else. There is no `dest:`, since
+the wrapper decides where each file goes, and no other `format:`, since ALTO
+and PAGE XML are always written. It has to be the last step, so the JSON is
+of the finished page like the XML is.
+
+A page of such a pipeline is done only when its JSON is stored with its XML.
+A pipeline's steps cannot change once it is applied
+([Immutability](#immutability)), so getting JSON for volumes that have
+already run means a new pipeline id and a new run.
+
+The rule about regions and lines below is unchanged by this step: it is about
+what the XML holds.
 
 ### Regions, then lines
 

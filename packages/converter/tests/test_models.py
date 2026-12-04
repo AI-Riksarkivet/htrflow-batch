@@ -393,6 +393,88 @@ def test_a_pipeline_may_not_carry_its_own_export_step(name):
     assert "the wrapper appends" in message
 
 
+def _steps_refusal(*steps) -> str:
+    with pytest.raises(ValidationError) as exc_info:
+        Pipeline.model_validate(
+            {"id": "p", "image": "ghcr.io/x/y@sha256:" + "a" * 64, "steps": list(steps)}
+        )
+    return " ".join(str(e["msg"]) for e in exc_info.value.errors())
+
+
+_BINARIZE = {"step": "Binarization"}
+
+
+_JSON_EXPORT = {"step": "Export", "settings": {"format": "json"}}
+EXPORT_CASES = [
+    [_BINARIZE],
+    [_BINARIZE, _JSON_EXPORT],
+    [_BINARIZE, {"step": "EXPORT", "settings": {"format": "Json"}}],
+    [_JSON_EXPORT],
+    [_JSON_EXPORT, _BINARIZE],
+    [_BINARIZE, _JSON_EXPORT, _JSON_EXPORT],
+    [_BINARIZE, {"step": "Export"}],
+    [_BINARIZE, {"step": "Export", "settings": None}],
+    [_BINARIZE, {"step": "Export", "settings": {"format": "alto"}}],
+    [_BINARIZE, {"step": "Export", "settings": {"format": "json", "dest": "o"}}],
+    [_BINARIZE, {"step": "Export", "settings": {"format": ["json"]}}],
+]
+
+
+@pytest.mark.parametrize("steps", EXPORT_CASES)
+def test_the_converter_and_the_wrapper_agree_on_the_export_step(steps):
+    """Two packages, no shared code, one rule (as for ``images:`` above): a
+    pipeline the converter renders and the wrapper then refuses fails every
+    volume of every campaign on it, and one the wrapper would run but the
+    converter refuses cannot be used at all."""
+    formats = pytest.importorskip("htrflow_batch.formats")
+    try:
+        runs = formats.json_export({"steps": steps}) in (True, False)
+    except ValueError:
+        runs = False
+    assert (models._export_problem(steps) is None) == runs
+
+
+@pytest.mark.parametrize("fmt", ["json", "JSON"])
+def test_a_pipeline_may_end_with_a_json_export_step(fmt):
+    """JSON is the one format a pipeline asks for itself: an Export step for
+    it, last, is kept as written, so the wrapper reads it off the ConfigMap."""
+    export = {"step": "Export", "settings": {"format": fmt}}
+    pipeline = Pipeline.model_validate(
+        {
+            "id": "p",
+            "image": "ghcr.io/x/y@sha256:" + "a" * 64,
+            "steps": [_BINARIZE, export],
+        }
+    )
+    assert pipeline.steps[-1] == export
+
+
+def test_a_json_export_step_that_is_not_the_last_step_is_refused():
+    message = _steps_refusal(
+        {"step": "Export", "settings": {"format": "json"}}, _BINARIZE
+    )
+    assert "step 1" in message
+    assert "last step" in message
+
+
+@pytest.mark.parametrize("extra", [{"dest": "outputs/json"}, {"indent": 2}])
+def test_a_json_export_step_takes_no_setting_but_its_format(extra):
+    """The wrapper decides where the file goes and how it is written."""
+    message = _steps_refusal(
+        _BINARIZE, {"step": "Export", "settings": {"format": "json"} | extra}
+    )
+    assert next(iter(extra)) in message
+    assert "remove" in message
+
+
+@pytest.mark.parametrize("settings", [None, {}, {"format": "txt"}, {"format": 3}])
+def test_an_export_step_for_anything_but_json_is_refused(settings):
+    step = {"step": "Export"} | ({"settings": settings} if settings is not None else {})
+    message = _steps_refusal(_BINARIZE, step)
+    assert "step 2" in message
+    assert "format: json" in message
+
+
 _SHA = "0123456789abcdef0123456789abcdef01234567"
 _IMAGE = "ghcr.io/x/y@sha256:" + "a" * 64
 _SEG = {

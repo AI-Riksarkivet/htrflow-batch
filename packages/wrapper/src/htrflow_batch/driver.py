@@ -15,12 +15,14 @@ from pathlib import Path
 import yaml
 
 from .exportcheck import check_export
+from .formats import EXTENSION, json_export
 from .stream import discard
 
 log = logging.getLogger("htrflow_batch")
 
-#: Every format the wrapper appends an Export step for; process_page requires
-#: all of them and store.upload_page uploads them page-first.
+#: The formats the wrapper appends an Export step for whatever the pipeline;
+#: one that asks for JSON gets that too (formats.py). process_page requires
+#: every format of the run and store.upload_page uploads them, ALTO last.
 EXPECTED_FORMATS = ("alto", "page")
 
 
@@ -133,20 +135,17 @@ def _check_pins(index: int, step: dict) -> None:
             )
 
 
-def _check_steps(config) -> None:
+def _check_steps(config) -> bool:
     """The rules a pipeline file breaks by its text alone, checked on the
     parsed YAML BEFORE ``from_config`` builds anything (3098). Built, every
     model step has put its weights on the GPU -- and the warm-up, which never
     appended Exports, used to pass a pipeline every batch index then loaded
-    in full only to exit 13 on."""
+    in full only to exit 13 on. Returns whether the file ends with the one
+    Export step it may carry, the request for JSON (formats.py)."""
+    asks_json = json_export(config)
     for index, step in enumerate(_steps(config), 1):
-        # htrflow resolves a step by its lower-cased name (steps.STEPS)
-        if str(step.get("step", "")).lower() == "export":
-            raise ValueError(
-                "pipeline YAML must not contain Export steps; "
-                "the wrapper appends them (docs: wrapper)"
-            )
         _check_pins(index, step)
+    return asks_json
 
 
 #: What a QualityPrediction step's ``model_settings`` names: the Hub repo,
@@ -243,8 +242,12 @@ def build_pipeline(pipeline_path: str):
             config = yaml.safe_load(f)
     except (yaml.YAMLError, OSError) as e:
         raise ValueError(f"bad pipeline config: {e}") from e
-    _check_steps(config)
-    if _resolve_quality_models(config):
+    if asks_json := _check_steps(config):
+        # The request is the wrapper's to answer (load_pipeline appends the
+        # Export, to its own directory): the step has no dest, so htrflow
+        # could not build it, and the warm-up needs no Export at all.
+        config["steps"] = config["steps"][:-1]
+    if _resolve_quality_models(config) or asks_json:
         # htrflow builds from a file, so the rewritten pipeline goes to one
         # beside the outputs (the workdir, or the warm-up's TMPDIR) for the
         # length of the construction.
@@ -280,17 +283,19 @@ def _construct(Pipeline, pipeline_path):
         raise
 
 
-def load_pipeline(pipeline_path: str, out_dir: Path):
+def load_pipeline(
+    pipeline_path: str, out_dir: Path, formats: tuple[str, ...] = EXPECTED_FORMATS
+):
+    """The pipeline with an Export step for each of the run's ``formats``
+    (``Config.page_formats``) after the file's own steps."""
     from htrflow.pipeline.steps import Export  # ty: ignore[unresolved-import]
 
-    pipeline = build_pipeline(pipeline_path)  # refuses Export steps (3098)
+    pipeline = build_pipeline(pipeline_path)  # refuses other Export steps (3098)
     try:
         # appended the way htrflow's own CLI adds its --output Export: the
         # pinned Pipeline.__init__ only stores the list, so there is nothing
         # a rebuild would wire
-        pipeline.steps.extend(
-            Export(str(out_dir / fmt), fmt) for fmt in EXPECTED_FORMATS
-        )
+        pipeline.steps.extend(Export(str(out_dir / fmt), fmt) for fmt in formats)
     except BaseException:
         release_pipeline(pipeline)  # W1: the same leak, one construction later
         raise
@@ -645,12 +650,15 @@ def _run_guarded(pipeline, document, stem: str, seconds: float):
     return result[0] if result and result[0] is not None else document
 
 
-def _outputs(out_dir: Path, stem: str) -> dict[str, Path]:
-    """The files this page's Export steps actually wrote, by format."""
+def _outputs(
+    out_dir: Path, stem: str, formats: tuple[str, ...] = tuple(EXTENSION)
+) -> dict[str, Path]:
+    """The files this page's Export steps actually wrote, by format, in the
+    order of ``formats`` (every format there is, when not said)."""
     found: dict[str, Path] = {}
-    for fmt in EXPECTED_FORMATS:
+    for fmt in formats:
         matches = (
-            sorted((out_dir / fmt).glob(f"**/{stem}*.xml"))
+            sorted((out_dir / fmt).glob(f"**/{stem}*{EXTENSION[fmt]}"))
             if (out_dir / fmt).exists()
             else []
         )
@@ -664,7 +672,11 @@ PAGE_TIMEOUT_SECONDS = 600.0
 
 
 def process_page(
-    pipeline, image_path: Path, out_dir: Path, seconds: float = PAGE_TIMEOUT_SECONDS
+    pipeline,
+    image_path: Path,
+    out_dir: Path,
+    seconds: float = PAGE_TIMEOUT_SECONDS,
+    formats: tuple[str, ...] = EXPECTED_FORMATS,
 ) -> dict[str, Path]:
     from htrflow.pipeline.steps import auto_import  # ty: ignore[unresolved-import]
 
@@ -673,15 +685,18 @@ def process_page(
         tree = None
         for document in auto_import([str(image_path)]):
             tree = _run_guarded(pipeline, document, stem, seconds)
-        files = _outputs(out_dir, stem)
-        missing = [fmt for fmt in EXPECTED_FORMATS if fmt not in files]
+        files = _outputs(out_dir, stem, formats)
+        missing = [fmt for fmt in formats if fmt not in files]
         if missing:
             # W2: a half-written page must fail here, not be uploaded with one
             # format and later counted as done.
             raise RuntimeError(f"page {stem}: no {', '.join(missing)} output written")
         # Before the upload, while the tree is still here: a page exported
         # without the text htrflow recognized must not publish as done.
-        check_export(tree, files, stem)
+        # The XML, that is: the templates leave text out, where the JSON is
+        # the tree itself.
+        xml = {fmt: path for fmt, path in files.items() if fmt in EXPECTED_FORMATS}
+        check_export(tree, xml, stem)
         return files
     except BaseException:
         # X2: consume's rolling delete reaches only the files we RETURN, so a

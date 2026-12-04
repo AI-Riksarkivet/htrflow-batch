@@ -16,16 +16,16 @@ from botocore.config import Config as BotoConfig
 
 from . import safexml
 from .config import Config
+from .formats import EXTENSION, JSON
 from .quality import parse_alto_quality
 from .stream import MalformedOutput
 from .viewer import parse_alto_dims
 
 log = logging.getLogger("htrflow_batch")
 
-#: Per-page outputs, in upload order. ALTO is what the viewer manifest and
-#: every reader key on, so it lands LAST: a crash between the two PUTs can
-#: leave a PAGE without its ALTO (harmless, reprocessed), never the reverse.
-PAGE_FORMATS = ("page", "alto")
+#: How each format is served. A run's formats, in upload order with ALTO
+#: last, are ``Config.page_formats`` (formats.py).
+_CONTENT_TYPE = {".xml": "application/xml", ".json": "application/json"}
 
 #: The user-metadata key every page output carries the digest of the source
 #: image it was made from under (``iiif.source_digest``, 3096). S3 hands it
@@ -37,10 +37,10 @@ SOURCE_META = "source-digest"
 #: part of a retry.
 HEAD_CONCURRENCY = 16
 
-#: Where a page refused as malformed XML keeps its files, as they came out
-#: (``failed/<format>/<page>.xml``): beside the results, under the same
-#: login, but never under ``alto/`` or ``page/``, so nothing that reads
-#: results -- resume, verify, the viewer manifest -- ever sees one.
+#: Where a page refused as malformed keeps its files, as they came out
+#: (``failed/<format>/<page>.xml``, ``.json`` for JSON): beside the results,
+#: under the same login, but never under ``alto/`` or ``page/``, so nothing
+#: that reads results -- resume, verify, the viewer manifest -- ever sees one.
 QUARANTINE = "failed"
 
 #: The most keys one DeleteObjects call takes (the S3 API's own limit).
@@ -98,6 +98,8 @@ class ResultStore:
         self.cfg = cfg
         self.bucket = cfg.s3_bucket
         self.prefix = cfg.volume_prefix
+        #: What each page of this run publishes, in upload order.
+        self.formats: tuple[str, ...] = cfg.page_formats
         #: Page dimensions taken off the ALTO upload_page parses anyway, for
         #: publish's viewer manifest: the local file is deleted as soon as the
         #: page is uploaded (X2), and reading each one back would be one
@@ -162,20 +164,22 @@ class ResultStore:
             **({"Metadata": metadata} if metadata else {}),
         )
 
-    def _list_stems(self, fmt: str) -> set[str]:
+    def _list_stems(self, fmt: str, under: str = "") -> set[str]:
+        """The pages with a ``fmt`` file, among the results or ``under``
+        another folder of the volume (``failed``)."""
         names: set[str] = set()
         paginator = self.client.get_paginator("list_objects_v2")
-        prefix = self._key(f"{fmt}/")
+        prefix = self._key(f"{under}/{fmt}/" if under else f"{fmt}/")
         for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
             for obj in page.get("Contents", []):
                 stem = obj["Key"].rsplit("/", 1)[-1]
-                if stem.endswith(".xml"):
-                    names.add(stem[:-4])
+                if stem.endswith(EXTENSION[fmt]):
+                    names.add(stem.removesuffix(EXTENSION[fmt]))
         return names
 
     def stored_pages(self) -> dict[str, set[str]]:
         """The page names each format has an object for."""
-        return {fmt: self._list_stems(fmt) for fmt in PAGE_FORMATS}
+        return {fmt: self._list_stems(fmt) for fmt in self.formats}
 
     def done_pages(self) -> set[str]:
         """Pages with EVERY format present (W2): a page whose PAGE XML never
@@ -188,30 +192,38 @@ class ResultStore:
     def upload_page(
         self, name: str, files: dict[str, Path], source: str | None = None
     ) -> None:
-        """Both outputs of one page, each stamped with ``source`` -- the
+        """Every output of one page, each stamped with ``source`` -- the
         digest of the image it was made from, which a later resume compares
         (3096)."""
-        missing = [fmt for fmt in PAGE_FORMATS if fmt not in files]
+        missing = [fmt for fmt in self.formats if fmt not in files]
         if missing:
             raise ValueError(f"page {name}: missing {', '.join(missing)} output")
         # W3: parse before the first PUT. An unparseable file that reached S3
         # would fail publish once and then count as done on the retry.
         bodies: dict[str, bytes] = {}
         roots: dict[str, ET.Element] = {}
-        for fmt in PAGE_FORMATS:
+        for fmt in self.formats:
             data = files[fmt].read_bytes()
             try:
-                roots[fmt] = safexml.fromstring(data)
+                if fmt == JSON:
+                    json.loads(data)
+                else:
+                    roots[fmt] = safexml.fromstring(data)
             except ET.ParseError as e:
                 raise MalformedOutput(
                     f"page {name}: {fmt} XML is not well-formed: {e}", files
                 ) from e
+            except ValueError as e:  # the JSON; a ParseError is no ValueError
+                raise MalformedOutput(
+                    f"page {name}: {fmt} is not well-formed: {e}", files
+                ) from e
             bodies[fmt] = data
         metadata = {SOURCE_META: source} if source else None
         try:
-            for fmt in PAGE_FORMATS:
-                key = self._key(f"{fmt}/{name}.xml")
-                self._put(key, bodies[fmt], "application/xml", metadata=metadata)
+            for fmt in self.formats:
+                ext = EXTENSION[fmt]
+                key = self._key(f"{fmt}/{name}{ext}")
+                self._put(key, bodies[fmt], _CONTENT_TYPE[ext], metadata=metadata)
         except Exception:
             # W-1 (audit 0923): a PAGE without its ALTO is a page not done;
             # best-effort, since the store has just failed, and the next
@@ -238,15 +250,13 @@ class ResultStore:
         page itself staying failed. As text: a malformed file served as XML
         shows the browser's parse error instead of the file."""
         for fmt, path in sorted(files.items()):
-            key = self._key(f"{QUARANTINE}/{fmt}/{name}.xml")
+            key = self._key(f"{QUARANTINE}/{fmt}/{name}{EXTENSION.get(fmt, '.xml')}")
             self._put(key, path.read_bytes(), "text/plain; charset=utf-8")
             log.warning("page %s: kept its %s output at %s", name, fmt, key)
 
     def quarantined_pages(self) -> set[str]:
         """The pages with any file under ``failed/``."""
-        return set().union(
-            *(self._list_stems(f"{QUARANTINE}/{fmt}") for fmt in PAGE_FORMATS)
-        )
+        return set().union(*(self._list_stems(fmt, QUARANTINE) for fmt in self.formats))
 
     def delete_quarantined(self, names) -> None:
         """Drop pages' kept files before they are processed again: ``failed/``
@@ -254,9 +264,9 @@ class ResultStore:
         comes out right leaves nothing behind there."""
         self.delete(
             [
-                f"{QUARANTINE}/{fmt}/{name}.xml"
+                f"{QUARANTINE}/{fmt}/{name}{EXTENSION[fmt]}"
                 for name in sorted(names)
-                for fmt in PAGE_FORMATS
+                for fmt in self.formats
             ]
         )
 
@@ -283,7 +293,11 @@ class ResultStore:
         that stale ALTO into iiif.json while manifest.json records the page
         as failed. A key that is not there is not an error."""
         self.delete(
-            [f"{fmt}/{name}.xml" for name in sorted(names) for fmt in PAGE_FORMATS]
+            [
+                f"{fmt}/{name}{EXTENSION[fmt]}"
+                for name in sorted(names)
+                for fmt in self.formats
+            ]
         )
 
     def delete(self, rel_keys: list[str]) -> None:

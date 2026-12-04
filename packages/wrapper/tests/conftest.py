@@ -158,6 +158,19 @@ def cfg(tmp_path) -> Config:
 
 
 @pytest.fixture
+def json_cfg(tmp_path) -> Config:
+    """A run on a pipeline that asks for JSON (formats.py)."""
+    pipeline = tmp_path / "pipeline.yaml"
+    pipeline.write_text(
+        "steps:\n- step: Segmentation\n- step: Export\n  settings: {format: json}\n"
+    )
+    env = dict(
+        REQUIRED_ENV, WORKDIR_PATH=str(tmp_path / "work"), PIPELINE_PATH=str(pipeline)
+    )
+    return Config.from_env(env)
+
+
+@pytest.fixture
 def s3(cfg):
     with mock_aws():
         client = boto3.client("s3", region_name="us-east-1")

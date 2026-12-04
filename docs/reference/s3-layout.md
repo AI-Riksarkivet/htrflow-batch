@@ -17,13 +17,17 @@ to five digits: `00001`.
 
 ```
 <namespace>/<pipeline>/<volume>/
-  page/<page>.xml            # per-page PAGE XML, uploaded FIRST (wrapper)
-  alto/<page>.xml            # per-page ALTO, uploaded second — "page done" (wrapper);
-                             # both carry x-amz-meta-source-digest, the digest of
-                             # the source image they were made from (resume reads it)
-  failed/page/<page>.xml     # a page failed as malformed XML: its files as they
+  json/<page>.json           # per-page htrflow JSON, uploaded before the XML; only
+                             # for a pipeline that ends with an Export step for
+                             # JSON (wrapper)
+  page/<page>.xml            # per-page PAGE XML, uploaded before the ALTO (wrapper)
+  alto/<page>.xml            # per-page ALTO, uploaded LAST — "page done" (wrapper);
+                             # every file of a page carries
+                             # x-amz-meta-source-digest, the digest of the source
+                             # image it was made from (resume reads the ALTO's)
+  failed/page/<page>.xml     # a page failed as malformed: its files as they
   failed/alto/<page>.xml     # came out, as text/plain, for debugging (wrapper);
-                             # in no manifest, never read back, deleted before
+  failed/json/<page>.json    # in no manifest, never read back, deleted before
                              # the next attempt at that page
   iiif.json                  # IIIF v3 viewer manifest with ALTO links (wrapper);
                              # rewritten every 10 pages WHILE the run goes, so the
@@ -58,8 +62,8 @@ person's own store keys, and never lists
 ## `manifest.json` (completion marker)
 
 Written only after the verify gate confirms every page is accounted for:
-**both** PAGE and ALTO in S3, skipped by resume, or recorded as failed with
-a reason. A volume can therefore be done and still have lost pages, which is
+**both** PAGE and ALTO in S3 (and the JSON, for a pipeline that asks for
+it), skipped by resume, or recorded as failed with a reason. A volume can therefore be done and still have lost pages, which is
 what `pages_ok` and `pages_failed` are for: a page that keeps failing does
 not hold back the rest of the volume, and the failure stays visible, page by
 page. Its presence *is* "done" for that pipeline id — the canonical way to
@@ -72,7 +76,7 @@ but per-volume detail past the TTL is read through the results proxy.
 
 A retry that is about to redo pages which already have files deletes the
 previous `manifest.json` first, then `iiif.json`, and only then those pages'
-stale PAGE and ALTO. So a reader never finds a completion marker describing
+stale files. So a reader never finds a completion marker describing
 pages that are gone, nor a `manifest.json` without its `iiif.json`; the run's
 own publish writes both again at the end.
 

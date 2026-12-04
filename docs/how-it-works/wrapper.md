@@ -102,8 +102,8 @@ Every stage name can appear in the termination message.
 3. **load**: starts `stream.PageStream(...)` downloading, **then** calls
    `Pipeline.from_config($PIPELINE_PATH)`, so the model load overlaps the
    first downloads. Bad YAML, an unknown step or model class, an `Export`
-   step in the YAML, or a pinned revision overridden by a key beside
-   `model_settings` is exit 13. An `OSError` while building the models is
+   step in the YAML other than the last one asking for JSON, or a pinned
+   revision overridden by a key beside `model_settings` is exit 13. An `OSError` while building the models is
    exit 1 ([The model cache](#the-model-cache)).
 4. **stream**: the downloader, consumer and uploader run as described above.
    - **Per-page failures are recorded, not fatal mid-loop.** That covers a
@@ -452,7 +452,10 @@ re-warm are in [Troubleshooting](../getting-started/troubleshooting.md).
 Pipeline YAMLs use the upstream format: any `steps:` document the stock CLI
 accepts, with its step names, model names and generation settings. The one
 exception is Export steps, which the wrapper appends itself for `alto` and
-`page`. A pipeline travels from authoring to a result in five steps:
+`page`. A pipeline may ask for JSON as well, with a last `Export` step that
+has `format: json` and nothing else
+([Campaign YAML](../reference/campaign-yaml.md#json-beside-the-xml)). A
+pipeline travels from authoring to a result in five steps:
 
 1. **Declare.** Write `pipelines/<id>.yaml` in the campaigns repo: the
    `steps:` document plus the digest-pinned `image:`
