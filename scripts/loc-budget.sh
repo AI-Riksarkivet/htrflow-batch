@@ -936,7 +936,10 @@ check wrapper   "$(count packages/wrapper/src -name '*.py')" 5270
 # the Options field on their way to scale_alto.
 # 7815 -> 7843: the one Export step a pipeline file may carry, the request
 # for JSON: last, with its format and nothing else (models._export_problem).
-check converter "$(count packages/converter/src -name '*.py')" 7843
+# 7843 -> 7848 (2026-12-04): export parses the stored ALTO through defusedxml
+# with DTDs refused, as the wrapper does: the import and the refusal as an
+# AltoMismatch that names the page.
+check converter "$(count packages/converter/src -name '*.py')" 7848
 # 400 -> 420: Task 25 moved the per-volume budget to the pod's
 # activeDeadlineSeconds, and only the pod's status.reason can then tell a
 # deadline kill from a node drain -- projection._name_the_deadline is where
