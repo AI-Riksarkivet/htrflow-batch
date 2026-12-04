@@ -5,6 +5,9 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from itertools import pairwise
 
+from defusedxml import DefusedXmlException
+from defusedxml import ElementTree as _defused
+
 ALTO_NS = "http://www.loc.gov/standards/alto/ns-v4#"
 _XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
 _SCHEMA_LOCATION = f"{ALTO_NS} http://www.loc.gov/standards/alto/v4/alto-4-4.xsd"
@@ -137,9 +140,11 @@ def scale_alto(
     word (``_join_hyphenation``).
     """
     try:
-        root = ET.fromstring(xml)
+        root = _defused.fromstring(xml, forbid_dtd=True)
     except ET.ParseError as exc:
         raise AltoMismatch(f"the ALTO is not well-formed XML: {exc}") from exc
+    except DefusedXmlException as exc:  # ALTO has no DTD; one is never expanded
+        raise AltoMismatch(f"the ALTO is refused: {exc!r}") from exc
     page = root.find(f".//{_q('Page')}")
     if page is None:
         raise AltoMismatch("the ALTO has no Page")

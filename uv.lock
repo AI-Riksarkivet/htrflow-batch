@@ -880,6 +880,7 @@ name = "htrflow-converter"
 version = "0.13.1"
 source = { editable = "packages/converter" }
 dependencies = [
+    { name = "defusedxml" },
     { name = "httpx" },
     { name = "kubernetes" },
     { name = "pydantic" },
@@ -893,6 +894,7 @@ hook = [
 
 [package.metadata]
 requires-dist = [
+    { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "dulwich", marker = "extra == 'hook'", specifier = ">=1.2" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "kubernetes", specifier = ">=29" },
