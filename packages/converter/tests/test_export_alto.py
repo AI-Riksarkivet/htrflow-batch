@@ -84,6 +84,15 @@ def test_a_malformed_alto_is_a_mismatch_not_a_parse_crash():
         scale_alto(b"<alto", (2500, 1769), "V0000001_00002", 2)
 
 
+def test_an_alto_with_a_dtd_is_refused():
+    """ALTO never carries a DTD, and one is how entities get into a parser:
+    the export refuses the file rather than expand anything it declares."""
+    head, _, body = FIXTURE.read_bytes().partition(b"<alto")
+    with_dtd = head + b'<!DOCTYPE alto [<!ENTITY x "expanded">]>\n<alto' + body
+    with pytest.raises(AltoMismatch, match="refused"):
+        scale_alto(with_dtd, (2500, 1769), "X_00001", 1)
+
+
 def _without(path: str) -> bytes:
     """The fixture with the element at ``path`` (from the root) removed."""
     root = ET.fromstring(FIXTURE.read_bytes())

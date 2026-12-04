@@ -179,6 +179,10 @@ image's Python links against, so an account that may write a campaign's
 prefix cannot turn a stored file into an entity-expansion or external-entity
 attack on the next run.
 
+`htrflow-campaigns export` parses the stored ALTO the same way before it
+publishes it. A file that declares a DTD is refused, and the volume's export
+fails naming the page, as it does for an ALTO that is not well-formed.
+
 ### Source URLs are not secrets
 
 A volume's `manifest:` and `images:` URLs are stored **verbatim**, in four
