@@ -4,12 +4,18 @@
 # image. Each entry expires; on its date, check whether a Dagger release
 # has raised the pins, and move to it or renew the entry with the reason.
 #
-# All three are in the otel log SDK and exporters, which the Dagger Go SDK
-# pins to v0.16.0 with replace directives in the go.mod it generates:
+# The first three are in the otel log SDK and exporters, which the Dagger Go
+# SDK pins to v0.16.0 with replace directives in the go.mod it generates:
 # `dagger develop` rewrites a hand-raised replace back to v0.16.0, and no
-# Dagger release up to v0.21.9 (nor its main branch) raises them. They only
-# run when the engine points OTEL_EXPORTER_OTLP_LOGS_ENDPOINT at itself,
-# over the engine's own connection to the module container.
+# Dagger release up to v0.21.12 raises them. They only run when the engine
+# points OTEL_EXPORTER_OTLP_LOGS_ENDPOINT at itself, over the engine's own
+# connection to the module container.
+#
+# The fourth is held back by the same pins: from v1.47.0 the otel module
+# imports otel/log, and with otel/log replaced by v0.16.0 that is an import
+# cycle, so the module does not build above otel v1.46.0. Dagger's main
+# branch has dropped the replace directives and moved to otel v1.47.0; the
+# first release that carries it clears all four.
 
 [[IgnoredVulns]]
 id = "GHSA-w34q-cm8f-9c5x"
@@ -37,3 +43,13 @@ replace directive, which `dagger develop` restores. The flaw is the log \
 BatchProcessor busy-spinning while its export buffer is full: CPU in the CI \
 module's own container, whose only collector is the dagger engine running \
 it."""
+
+[[IgnoredVulns]]
+id = "GHSA-q7gw-24fr-5p69"
+ignoreUntil = 2026-12-23
+reason = """otel/sdk and otel/trace v1.46.0 (fixed 1.47.0) cannot be raised while \
+the Dagger Go SDK's replace directives hold otel/log at v0.16.0: otel v1.47.0 \
+imports otel/log, and the module stops building with an import cycle. The \
+flaw lets an attribute value of U+FFFD runes pass AttributeValueLengthLimit; \
+the attributes here are the CI module's own, sent to the dagger engine \
+running it, and nothing sets that limit."""
