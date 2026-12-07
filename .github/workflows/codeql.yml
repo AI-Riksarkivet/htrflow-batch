@@ -45,6 +45,10 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          # The default suite leaves out most of the injection, path and
+          # request-forgery queries; this service takes URLs and paths from
+          # its users (/results/<key>, /alto?src=, /log?log=).
+          queries: security-extended
 
       - name: Analyse
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
