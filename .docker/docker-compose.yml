@@ -106,7 +106,7 @@ services:
     entrypoint: ["/bin/sh", "/scripts/compose_login_init.sh"]  # the image's is `rc`
 
   wrapper:
-    image: ${HTR_WRAPPER_IMAGE:-riksarkivet/htrflow-batch@sha256:8edba41ea21230ea7a6472e9161f9c7075537ab7b793a04fc4aacdc0ca4c5df7}  # v0.13.0
+    image: ${HTR_WRAPPER_IMAGE:-riksarkivet/htrflow-batch@sha256:abadd5c45302f4668b63aa84755717c3ac22174ca9c7a9600984d748b6221d2a}  # v0.14.0
     # RustFS's network namespace: `localhost:<port>` is RustFS here, as it
     # is to the browser (see the note at the top).
     network_mode: "service:rustfs"
@@ -150,7 +150,7 @@ services:
     # only this directory as the compose project, so a build context of `..`
     # could not resolve anyway. The pinned release, or HTR_WEB_IMAGE — which
     # is what `make compose-smoke` sets.
-    image: ${HTR_WEB_IMAGE:-riksarkivet/htrflow-web@sha256:5cb2c589e0797d10e2e3ec91d9459f312567542cad724d88d0b4e48098243731}  # v0.13.0
+    image: ${HTR_WEB_IMAGE:-riksarkivet/htrflow-web@sha256:8034d9026794cc59b0e8b430b77b655b8e6b26f52ad98423fb0a6f43971bde43}  # v0.14.0
     # Site only: a compose stack has no apiserver, so the read API would have
     # nothing to read and the console script would exit on a missing
     # kubeconfig. In this mode /, /log and /uv.html are served and /api/v1/…
@@ -171,7 +171,7 @@ services:
   # cookie with the session key login-init wrote. No host port: only the
   # web front reaches it.
   results:
-    image: ${HTR_WEB_IMAGE:-riksarkivet/htrflow-web@sha256:5cb2c589e0797d10e2e3ec91d9459f312567542cad724d88d0b4e48098243731}  # v0.13.0
+    image: ${HTR_WEB_IMAGE:-riksarkivet/htrflow-web@sha256:8034d9026794cc59b0e8b430b77b655b8e6b26f52ad98423fb0a6f43971bde43}  # v0.14.0
     # The image's ENTRYPOINT is htrflow-web: replace it, not its arguments.
     entrypoint: ["/app/.venv/bin/htrflow-results"]
     depends_on:
