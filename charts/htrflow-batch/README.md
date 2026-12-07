@@ -94,6 +94,17 @@ The `nvidia` RuntimeClass and the device-plugin DaemonSet belong to
 
 ## Changelog
 
+### 0.20.0 — 2026-12-07 (v0.14.0: export, retry and `pipeline add` in the converter, five-digit page names and JSON beside the XML in the wrapper, search in the web front)
+
+`web.image` is the v0.14.0 web image.
+
+Added:
+- **`web.solrUrl`** (`""`): the Solr core the web front's `/search` route
+  proxies read-only selects to. Empty leaves search off: no route, and no
+  search field in the page's header. The chart opens no network path to
+  Solr: under `network.defaultDeny`, a NetworkPolicy of the cluster's own
+  lets the web front reach it.
+
 ### 0.19.0 — 2026-10-21 (v0.13.0: Python 3.12 wrapper image, htrflow with QualityPrediction from AI-Riksarkivet/htrflow)
 
 Added:
