@@ -1,0 +1,28 @@
+htrflow's ALTO template escapes both halves of a split word.
+
+Since 73f09ec1 "Fix alto hyphenation" (2026-11-17) the template marks a word
+broken over a line end: each half gets a SUBS_CONTENT made of its own text
+and the other half's. Its own text is escaped, the other half's is not, so a
+half holding &, < or a double quote (a ditto mark opening the next line is
+enough) makes the page's ALTO malformed XML, and the wrapper fails the page.
+Before that commit the marking never fired, so no page failed this way. Not
+in AI-Riksarkivet/htrflow at HTRFLOW_REF, on GitHub or Azure Repos. The
+image build applies this with `git apply`, which refuses it if it no longer
+matches; remove this file when HTRFLOW_REF has the fix.
+
+diff --git a/src/htrflow/serialization/templates/alto-4-4 b/src/htrflow/serialization/templates/alto-4-4
+index 9987b65..595edb9 100644
+--- a/src/htrflow/serialization/templates/alto-4-4
++++ b/src/htrflow/serialization/templates/alto-4-4
+@@ -70,9 +70,9 @@
+                         {%- if word.transcription %}
+                         {%- set content = word.transcription[0].text %}
+                         {%- if loop.last and content.endswith(('-', '¬', '=')) and hyp_part2 %}
+-                        <String ID="block{{ region_index }}_line{{ line_index }}_word{{ loop.index0 }}" HEIGHT="{{ bbox.height }}" WIDTH="{{ bbox.width }}" HPOS="{{ line_hpos + bbox.xmin }}" VPOS="{{ line_vpos + bbox.ymin }}" CONTENT="{{ content | e }}" SUBS_TYPE="HypPart1" SUBS_CONTENT="{{ content[:-1] | e }}{{ hyp_part2 }}" />
++                        <String ID="block{{ region_index }}_line{{ line_index }}_word{{ loop.index0 }}" HEIGHT="{{ bbox.height }}" WIDTH="{{ bbox.width }}" HPOS="{{ line_hpos + bbox.xmin }}" VPOS="{{ line_vpos + bbox.ymin }}" CONTENT="{{ content | e }}" SUBS_TYPE="HypPart1" SUBS_CONTENT="{{ content[:-1] | e }}{{ hyp_part2 | e }}" />
+                         {%- elif loop.first and hyp_part1.endswith(('-', '¬', '=')) %}
+-                        <String ID="block{{ region_index }}_line{{ line_index }}_word{{ loop.index0 }}" HEIGHT="{{ bbox.height }}" WIDTH="{{ bbox.width }}" HPOS="{{ line_hpos + bbox.xmin }}" VPOS="{{ line_vpos + bbox.ymin }}" CONTENT="{{ content | e }}" SUBS_TYPE="HypPart2" SUBS_CONTENT="{{ hyp_part1[:-1] }}{{ content | e}}" />
++                        <String ID="block{{ region_index }}_line{{ line_index }}_word{{ loop.index0 }}" HEIGHT="{{ bbox.height }}" WIDTH="{{ bbox.width }}" HPOS="{{ line_hpos + bbox.xmin }}" VPOS="{{ line_vpos + bbox.ymin }}" CONTENT="{{ content | e }}" SUBS_TYPE="HypPart2" SUBS_CONTENT="{{ hyp_part1[:-1] | e }}{{ content | e }}" />
+                         {%- else %}
+                         <String ID="block{{ region_index }}_line{{ line_index }}_word{{ loop.index0 }}" HEIGHT="{{ bbox.height }}" WIDTH="{{ bbox.width }}" HPOS="{{ line_hpos + bbox.xmin }}" VPOS="{{ line_vpos + bbox.ymin }}" CONTENT="{{ content | e }}" />
+                         {%- endif %}

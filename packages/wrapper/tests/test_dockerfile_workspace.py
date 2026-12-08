@@ -244,12 +244,12 @@ def test_the_base_stage_exports_the_htrflow_base_revision():
     stages = re.split(r"^FROM ", text, flags=re.M)
     base = [s for s in stages if re.match(r".* AS htrflow-base\n", s)]
     assert len(base) == 1
-    assert "ARG HTRFLOW_BASE_REVISION=${HTRFLOW_REF}+reading-order" in base[0]
+    assert "ARG HTRFLOW_BASE_REVISION=${HTRFLOW_REF}+alto-subs-escape" in base[0]
     assert "ENV HTRFLOW_BASE_REVISION=${HTRFLOW_BASE_REVISION}" in base[0]
 
 
 def test_htrflow_patches_are_applied_and_named() -> None:
-    """Fixes htrflow has on Azure but not on GitHub ride along as patch files.
+    """Fixes the pinned htrflow does not have yet ride along as patch files.
     Every one is copied into the htrflow-patched stage, which every later
     htrflow file comes from, is a real diff, and is named in the revision the
     image stamps into its ALTO, so a patched build never passes as the bare
