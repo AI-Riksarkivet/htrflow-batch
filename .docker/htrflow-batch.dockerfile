@@ -20,8 +20,7 @@
 #                    `--build-context htrflow-src=<dir>` (`make build-wrapper
 #                    HTRFLOW_SRC=<dir>`).
 #   htrflow-patched  that source with .docker/htrflow-*.patch applied:
-#                    fixes htrflow's Azure Repos main has and GitHub's not
-#                    yet.
+#                    fixes the pinned htrflow does not have yet.
 #   htrflow-builder  the venv, `uv sync --locked` against
 #                    .docker/htrflow-base/: htrflow's own pyproject.toml plus
 #                    this repository's overlay (torch per architecture), and
@@ -48,34 +47,37 @@
 #   HTRFLOW_REPO           the GitHub repository htrflow is built from,
 #                          owner/name. AI-Riksarkivet/htrflow carries the
 #                          QualityPrediction step (quality-prediction from
-#                          PyPI) since 0.2.6.
+#                          PyPI) since 0.2.6. Since 0.2.7 ultralytics is
+#                          an extra of it, which the base installs (YOLO
+#                          is every pipeline's segmentation); its kraken
+#                          extra is left out.
 #   HTRFLOW_REF            the htrflow commit the base is built from, moved by
 #                          hand; a new one needs `make lock-htrflow-base`
 #                          in the same change, or the build refuses it.
 #   HTRFLOW_BASE_REVISION  what the image says it runs, stamped into the
 #                          `se.riksarkivet.htrflow.base.revision` label and
 #                          into every ALTO (manifest.json only knows the
-#                          package version, "0.2.6"). Defaults to
+#                          package version, "0.2.7"). Defaults to
 #                          HTRFLOW_REF plus the patches the htrflow-patched
 #                          stage applies; `make build-wrapper HTRFLOW_SRC=…`
 #                          passes the checkout's `git describe --dirty`.
 ARG HTRFLOW_REPO=AI-Riksarkivet/htrflow
-ARG HTRFLOW_REF=34ebd90895a3d3cb45888b3b123bc59a719f7f81
+ARG HTRFLOW_REF=ad686f558be9dbe9bfa619dd3572f6bafc785a06
 
 FROM scratch AS htrflow-src
 ARG HTRFLOW_REPO
 ARG HTRFLOW_REF
 ADD https://github.com/${HTRFLOW_REPO}.git#${HTRFLOW_REF} /
 
-# htrflow's source with the fixes it has on its Azure Repos main but not yet
-# on GitHub, as patch files beside this dockerfile (each says where it comes
-# from). `git apply` refuses a patch that no longer matches, so a moved
+# htrflow's source with the fixes the pinned commit does not have yet, as
+# patch files beside this dockerfile (each says what it fixes and where the
+# fix stands). `git apply` refuses a patch that no longer matches, so a moved
 # HTRFLOW_REF fails here instead of building something else; a checkout that
-# already has a fix (`make build-wrapper HTRFLOW_SRC=…` on that main) skips it.
+# already has a fix (`make build-wrapper HTRFLOW_SRC=…`) skips it.
 # alpine/git 2.54.0 (multi-arch index digest)
 FROM alpine/git:v2.54.0@sha256:03228d7ded483b0b3e55e1de7fa660d70d3e1bb432fa7021d29e192640de11aa AS htrflow-patched
 COPY --from=htrflow-src / /src/
-COPY .docker/htrflow-reading-order.patch /tmp/patches/
+COPY .docker/htrflow-alto-subs-escape.patch /tmp/patches/
 WORKDIR /src
 RUN for p in /tmp/patches/*.patch; do \
         git apply --reverse --check "$p" 2>/dev/null || git apply "$p" || exit 1; \
@@ -120,7 +122,7 @@ RUN cat /tmp/htrflow-pyproject.toml /tmp/overlay.toml | cmp -s - /app/pyproject.
 # The dependencies come from the lock, hashed, as wheels: --no-build fails
 # the step instead of building an sdist whose build requirements no lock
 # pins.
-RUN uv sync --locked --no-install-project --no-build
+RUN uv sync --locked --no-install-project --no-build --extra ultralytics
 # htrflow itself is built here, and its build backend is not in uv.lock
 # (a lock pins what is installed, not what builds it). `uv build` takes it
 # from .docker/build-constraints.txt with --require-hashes, which refuses any
@@ -152,7 +154,7 @@ COPY --from=htrflow-builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 ARG HTRFLOW_REPO
 ARG HTRFLOW_REF
-ARG HTRFLOW_BASE_REVISION=${HTRFLOW_REF}+reading-order
+ARG HTRFLOW_BASE_REVISION=${HTRFLOW_REF}+alto-subs-escape
 LABEL org.opencontainers.image.source.htrflow="https://github.com/${HTRFLOW_REPO}/tree/${HTRFLOW_REF}" \
       se.riksarkivet.htrflow.base.revision="${HTRFLOW_BASE_REVISION}"
 # Also as ENV: a label is invisible from inside the container, and the

@@ -244,12 +244,12 @@ def test_the_base_stage_exports_the_htrflow_base_revision():
     stages = re.split(r"^FROM ", text, flags=re.M)
     base = [s for s in stages if re.match(r".* AS htrflow-base\n", s)]
     assert len(base) == 1
-    assert "ARG HTRFLOW_BASE_REVISION=${HTRFLOW_REF}+reading-order" in base[0]
+    assert "ARG HTRFLOW_BASE_REVISION=${HTRFLOW_REF}+alto-subs-escape" in base[0]
     assert "ENV HTRFLOW_BASE_REVISION=${HTRFLOW_BASE_REVISION}" in base[0]
 
 
 def test_htrflow_patches_are_applied_and_named() -> None:
-    """Fixes htrflow has on Azure but not on GitHub ride along as patch files.
+    """Fixes the pinned htrflow does not have yet ride along as patch files.
     Every one is copied into the htrflow-patched stage, which every later
     htrflow file comes from, is a real diff, and is named in the revision the
     image stamps into its ALTO, so a patched build never passes as the bare
@@ -500,7 +500,11 @@ def test_the_htrflow_base_is_built_from_pinned_inputs() -> None:
     assert "ADD https://github.com/${HTRFLOW_REPO}.git#${HTRFLOW_REF} /" in text
     assert "https://github.com/${HTRFLOW_REPO}/tree/${HTRFLOW_REF}" in text
     syncs = re.findall(r"^RUN uv sync.*$", text, re.M)
-    assert syncs == ["RUN uv sync --locked --no-install-project --no-build"], syncs
+    # ultralytics is an extra of htrflow, and YOLO every pipeline's
+    # segmentation; the kraken extra is not installed.
+    assert syncs == [
+        "RUN uv sync --locked --no-install-project --no-build --extra ultralytics"
+    ], syncs
     assert "cmp -s - /app/pyproject.toml" in text
     # htrflow is an installed wheel, so nothing may be put on sys.path by
     # hand: /app/src is gone, and an empty PYTHONPATH entry is the cwd.
@@ -526,8 +530,14 @@ def test_the_htrflow_base_is_built_from_pinned_inputs() -> None:
         assert locked["version"] == version, name
     # quality-prediction's xgboost: the base lock drops the CUDA build, and
     # the image installs xgboost-cpu from the workspace lock instead.
-    assert uv["override-dependencies"] == ["xgboost ; sys_platform == 'never'"]
-    assert not [p for p in lock["package"] if p["name"] == "xgboost"]
+    # htrflow's kraken extra is dropped the same way: nothing installs it,
+    # and locked it would hold back numpy and scikit-learn for everyone.
+    assert uv["override-dependencies"] == [
+        "xgboost ; sys_platform == 'never'",
+        "kraken ; sys_platform == 'never'",
+    ]
+    assert not [p for p in lock["package"] if p["name"] in ("xgboost", "kraken")]
+    assert [p for p in lock["package"] if p["name"] == "ultralytics"]
     workspace = tomllib.loads((REPO / "pyproject.toml").read_text())
     image_group = workspace["dependency-groups"]["wrapper-image"]
     assert any(r.startswith("xgboost-cpu==") for r in image_group), image_group

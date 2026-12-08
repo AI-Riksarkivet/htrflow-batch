@@ -13,7 +13,10 @@ constraints = [
     { name = "torch", specifier = "==2.13.0" },
     { name = "torchvision", specifier = "==0.28.0" },
 ]
-overrides = [{ name = "xgboost", marker = "sys_platform == 'never'" }]
+overrides = [
+    { name = "kraken", marker = "sys_platform == 'never'" },
+    { name = "xgboost", marker = "sys_platform == 'never'" },
+]
 
 [[package]]
 name = "annotated-doc"
@@ -623,7 +626,7 @@ wheels = [
 
 [[package]]
 name = "htrflow"
-version = "0.2.6"
+version = "0.2.7"
 source = { editable = "." }
 dependencies = [
     { name = "huggingface-hub" },
@@ -638,7 +641,6 @@ dependencies = [
     { name = "tqdm" },
     { name = "transformers" },
     { name = "typer" },
-    { name = "ultralytics" },
     { name = "xmlschema" },
 ]
 
@@ -652,6 +654,9 @@ docs = [
     { name = "mkdocs-table-reader-plugin" },
     { name = "mkdocstrings", extra = ["python"] },
     { name = "termynal" },
+]
+ultralytics = [
+    { name = "ultralytics" },
 ]
 
 [package.dev-dependencies]
@@ -670,6 +675,7 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=0.28.1" },
     { name = "jinja2", specifier = ">=3.1.5" },
     { name = "jiwer", specifier = ">=4.0" },
+    { name = "kraken", marker = "extra == 'kraken'", specifier = ">=7.1,<8" },
     { name = "mike", marker = "extra == 'docs'", specifier = ">=2.1.1" },
     { name = "mkdocs-git-revision-date-localized-plugin", marker = "extra == 'docs'", specifier = ">=1.2.6" },
     { name = "mkdocs-jupyter", marker = "extra == 'docs'", specifier = ">=0.24.6" },
@@ -687,10 +693,10 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.66.2,<5" },
     { name = "transformers", specifier = ">=4.47" },
     { name = "typer", specifier = ">=0.12.0" },
-    { name = "ultralytics", specifier = ">=8.3.74" },
+    { name = "ultralytics", marker = "extra == 'ultralytics'", specifier = ">=8.3.74" },
     { name = "xmlschema", specifier = ">=3.0.2,<4" },
 ]
-provides-extras = ["docs"]
+provides-extras = ["kraken", "ultralytics", "docs"]
 
 [package.metadata.requires-dev]
 dev = [
