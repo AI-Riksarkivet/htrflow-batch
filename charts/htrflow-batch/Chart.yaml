@@ -5,6 +5,6 @@ type: application
 # Bump on every template or values change, with an entry in README.md's
 # Changelog: a version that stays put hides drift between git and the cluster.
 version: 0.20.0
-appVersion: "0.14.0"
+appVersion: "0.14.1"
 annotations:
   artifacthub.io/license: EUPL-1.2
