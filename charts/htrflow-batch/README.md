@@ -94,6 +94,14 @@ The `nvidia` RuntimeClass and the device-plugin DaemonSet belong to
 
 ## Changelog
 
+### 0.20.1 — 2026-12-08 (v0.14.1: the wrapper on htrflow at `ad686f55`, whose stored ALTO has words and block outlines on the page and split words marked)
+
+`web.image` is the v0.14.1 web image. No value is added, renamed or
+removed, and no template changes: an upgrade from 0.20.0 moves the web
+front's image and nothing else. The corrected ALTO comes from the v0.14.1
+wrapper image, which a pipeline names itself: a pipeline already applied
+keeps the image it has, so the fix reaches new pipeline ids.
+
 ### 0.20.0 — 2026-12-07 (v0.14.0: export, retry and `pipeline add` in the converter, five-digit page names and JSON beside the XML in the wrapper, search in the web front)
 
 `web.image` is the v0.14.0 web image.
