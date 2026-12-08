@@ -33,6 +33,12 @@ constraint-dependencies = [
 # `xgboost` module without the GPU build -- from the workspace lock's
 # `wrapper-image` group. This removes xgboost from the base lock; a marker no
 # platform matches is uv's way to drop a transitive dependency.
+#
+# htrflow's kraken extra is dropped the same way. The image does not install
+# it, but a lock resolves every extra together, and kraken's own pins would
+# hold back numpy, scipy and scikit-learn for the pipelines that never load
+# it.
 override-dependencies = [
     "xgboost ; sys_platform == 'never'",
+    "kraken ; sys_platform == 'never'",
 ]

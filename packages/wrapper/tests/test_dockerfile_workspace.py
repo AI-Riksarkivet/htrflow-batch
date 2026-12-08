@@ -500,7 +500,11 @@ def test_the_htrflow_base_is_built_from_pinned_inputs() -> None:
     assert "ADD https://github.com/${HTRFLOW_REPO}.git#${HTRFLOW_REF} /" in text
     assert "https://github.com/${HTRFLOW_REPO}/tree/${HTRFLOW_REF}" in text
     syncs = re.findall(r"^RUN uv sync.*$", text, re.M)
-    assert syncs == ["RUN uv sync --locked --no-install-project --no-build"], syncs
+    # ultralytics is an extra of htrflow, and YOLO every pipeline's
+    # segmentation; the kraken extra is not installed.
+    assert syncs == [
+        "RUN uv sync --locked --no-install-project --no-build --extra ultralytics"
+    ], syncs
     assert "cmp -s - /app/pyproject.toml" in text
     # htrflow is an installed wheel, so nothing may be put on sys.path by
     # hand: /app/src is gone, and an empty PYTHONPATH entry is the cwd.
@@ -526,8 +530,14 @@ def test_the_htrflow_base_is_built_from_pinned_inputs() -> None:
         assert locked["version"] == version, name
     # quality-prediction's xgboost: the base lock drops the CUDA build, and
     # the image installs xgboost-cpu from the workspace lock instead.
-    assert uv["override-dependencies"] == ["xgboost ; sys_platform == 'never'"]
-    assert not [p for p in lock["package"] if p["name"] == "xgboost"]
+    # htrflow's kraken extra is dropped the same way: nothing installs it,
+    # and locked it would hold back numpy and scikit-learn for everyone.
+    assert uv["override-dependencies"] == [
+        "xgboost ; sys_platform == 'never'",
+        "kraken ; sys_platform == 'never'",
+    ]
+    assert not [p for p in lock["package"] if p["name"] in ("xgboost", "kraken")]
+    assert [p for p in lock["package"] if p["name"] == "ultralytics"]
     workspace = tomllib.loads((REPO / "pyproject.toml").read_text())
     image_group = workspace["dependency-groups"]["wrapper-image"]
     assert any(r.startswith("xgboost-cpu==") for r in image_group), image_group

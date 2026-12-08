@@ -48,19 +48,22 @@
 #   HTRFLOW_REPO           the GitHub repository htrflow is built from,
 #                          owner/name. AI-Riksarkivet/htrflow carries the
 #                          QualityPrediction step (quality-prediction from
-#                          PyPI) since 0.2.6.
+#                          PyPI) since 0.2.6. Since 0.2.7 ultralytics is
+#                          an extra of it, which the base installs (YOLO
+#                          is every pipeline's segmentation); its kraken
+#                          extra is left out.
 #   HTRFLOW_REF            the htrflow commit the base is built from, moved by
 #                          hand; a new one needs `make lock-htrflow-base`
 #                          in the same change, or the build refuses it.
 #   HTRFLOW_BASE_REVISION  what the image says it runs, stamped into the
 #                          `se.riksarkivet.htrflow.base.revision` label and
 #                          into every ALTO (manifest.json only knows the
-#                          package version, "0.2.6"). Defaults to
+#                          package version, "0.2.7"). Defaults to
 #                          HTRFLOW_REF plus the patches the htrflow-patched
 #                          stage applies; `make build-wrapper HTRFLOW_SRC=…`
 #                          passes the checkout's `git describe --dirty`.
 ARG HTRFLOW_REPO=AI-Riksarkivet/htrflow
-ARG HTRFLOW_REF=34ebd90895a3d3cb45888b3b123bc59a719f7f81
+ARG HTRFLOW_REF=ad686f558be9dbe9bfa619dd3572f6bafc785a06
 
 FROM scratch AS htrflow-src
 ARG HTRFLOW_REPO
@@ -120,7 +123,7 @@ RUN cat /tmp/htrflow-pyproject.toml /tmp/overlay.toml | cmp -s - /app/pyproject.
 # The dependencies come from the lock, hashed, as wheels: --no-build fails
 # the step instead of building an sdist whose build requirements no lock
 # pins.
-RUN uv sync --locked --no-install-project --no-build
+RUN uv sync --locked --no-install-project --no-build --extra ultralytics
 # htrflow itself is built here, and its build backend is not in uv.lock
 # (a lock pins what is installed, not what builds it). `uv build` takes it
 # from .docker/build-constraints.txt with --require-hashes, which refuses any
