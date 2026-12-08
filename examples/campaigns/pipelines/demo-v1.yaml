@@ -3,7 +3,7 @@
 # it — mint demo-v2.yaml instead (see the append-only / immutability
 # sections of ../README.md and htrflow-batch's
 # docs/reference/campaign-yaml.md#immutability).
-image: docker.io/riksarkivet/htrflow-batch@sha256:abadd5c45302f4668b63aa84755717c3ac22174ca9c7a9600984d748b6221d2a
+image: docker.io/riksarkivet/htrflow-batch@sha256:77325cd362f5ba743c1f0e60d0fcf1052f75d114237ed960d1c2c72b6b84f2ef
 # Regions first, then the lines within them: ALTO and PAGE XML hold the text
 # of lines inside a region only, so a reader with one Segmentation step
 # before it would publish every page empty (validate refuses that shape).
