@@ -3,7 +3,7 @@
         install-devstack install-kyverno \
         docs-serve docs-build config-reference api-contract wrapper-contract \
         scan-image poc-push poc-push-arm64 build-wrapper lock-htrflow-base transformers-requirements build-web build-campaigns scan-web clean install-kueue \
-        campaigns-apply psa-labels e2e \
+        campaigns-apply psa-labels e2e policy-live \
         frontend-install frontend-test frontend-check frontend-build frontend-dev
 
 # Cluster-local constants (registry, S3 endpoint, bucket, namespace, release,
@@ -246,12 +246,12 @@ NVIDIA_DEVICE_PLUGIN ?= true
 # controller, not a piece of this platform, and making it a devstack
 # subchart would tie every `helm upgrade` of the PoC to it.
 KYVERNO ?= true
-# Chart 3.9.x is Kyverno 1.19. Stay on that line: the chart's policies are
-# kyverno.io/v1 ClusterPolicies, which Kyverno deprecates in 1.19 and removes
-# in 1.20 -- porting them to the CEL policy types is a change of its own. The
-# CLI the policy tests and a campaigns repo's CI run (.dagger/main.go, the
+# Chart 3.10.x is Kyverno 1.20. The chart's policies are ValidatingPolicy
+# and ImageValidatingPolicy (policies.kyverno.io/v1): Kyverno 1.20 refuses
+# the kyverno.io ClusterPolicy kind they were first written in. The CLI the
+# policy tests and a campaigns repo's CI run (.dagger/main.go, the
 # converter's render.yml template) is pinned to the same line.
-KYVERNO_CHART_VERSION ?= 3.9.0
+KYVERNO_CHART_VERSION ?= 3.10.0
 # Kueue is a prerequisite the chart does not install (it renders the queue
 # objects Kueue reconciles). Its official Helm chart, the same one a GitOps
 # deployment renders, so a cluster installed either way upgrades the same
@@ -266,6 +266,16 @@ install-kueue:
 install-kyverno:
 	helm upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno \
 	  -n kyverno --create-namespace --version $(KYVERNO_CHART_VERSION) --wait
+
+# The chart's policies asked of this cluster's own admission controller: the
+# requests the Kyverno CLI cannot make (an update judged against the stored
+# object, a debug container, a signature Kyverno reads from the registry).
+# Makes a namespace of its own with the production profile's policies and
+# removes both; every request it judges is a server-side dry run. Needs a
+# cluster-admin kubeconfig, Kyverno and Kueue. Not part of `make ci`, which
+# has no cluster: packages/converter/tests_live is outside pytest's testpaths.
+policy-live:
+	uv run --no-sync pytest packages/converter/tests_live -q
 
 install-devstack:
 	@if [ "$(NVIDIA_DEVICE_PLUGIN)" = "false" ] && [ "$(FORCE)" != "1" ]; then scripts/gpu-pods-guard.sh; fi

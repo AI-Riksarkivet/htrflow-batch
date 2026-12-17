@@ -3,7 +3,7 @@
 What is NOT here (B63 Task 22): the image allow-list and the model-revision
 requirement. Both are cluster policy, and a rule this package applies is a
 rule that only ever sees what this package rendered -- so they are Kyverno
-ClusterPolicies the htrflow-batch chart ships, enforced by the API server on
+policies the htrflow-batch chart ships, enforced by the API server on
 everything the namespace admits and re-run against ``rendered/`` by the
 Kyverno CLI in a campaigns repo's CI. The digest-pin *shape* check on
 ``image`` stays: the renderer builds stable ids out of that digest.
@@ -1206,7 +1206,7 @@ class ImageCacheSettings(BaseModel):
         return v
 
 
-#: Settings that were converter policy and are now Kyverno ClusterPolicies
+#: Settings that were converter policy and are now Kyverno policies
 #: the htrflow-batch chart ships (B63 Task 22) -> the chart value that
 #: replaces each. ``extra="forbid"`` would reject them as a misspelt
 #: setting, which sends their author hunting for a typo instead of at the

@@ -272,7 +272,7 @@ def test_missing_converter_yaml_falls_back_to_defaults():
 def test_a_policy_key_left_in_converter_yaml_points_at_the_chart(
     tmp_path, key, chart_key
 ):
-    """Task 22: both rules are Kyverno ClusterPolicies the chart ships, so
+    """Task 22: both rules are Kyverno policies the chart ships, so
     converter.yaml no longer has these keys. `extra="forbid"` would reject
     them as a spelling mistake ("is not a setting this file has"), which
     would send their author looking for the typo instead of at the chart."""

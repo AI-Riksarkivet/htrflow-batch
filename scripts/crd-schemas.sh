@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # JSON schemas for the custom resources charts/htrflow-batch renders -- the
-# Kueue queue objects and the Kyverno ClusterPolicies -- so kubeconform
+# Kueue queue objects and the Kyverno policies -- so kubeconform
 # validates them instead of skipping them (audit 0923, test audit
 # TA-infra-15: `-ignore-missing-schemas` skipped 11 of 26 resources, and a
 # `resourceGroupz` typo passed). Built from the CRDs of the releases the
@@ -32,18 +32,23 @@ from pathlib import Path
 import yaml
 
 # Kueue as `make install-kueue` installs it (KUEUE_VERSION); Kyverno's
-# ClusterPolicy CRD from the release the policy tests' CLI is (v1.19.0).
+# ValidatingPolicy and ImageValidatingPolicy CRDs from the release the
+# policy tests' CLI is (v1.20.0).
 SOURCES = [
     (
         "https://github.com/kubernetes-sigs/kueue/releases/download/v0.19.5/manifests.yaml",
         "7df370a12494af824f289cf195e89d6c03d461139290ff41a1bd190a5ff8225a",
     ),
     (
-        "https://github.com/kyverno/kyverno/releases/download/v1.19.0/kyverno.io_clusterpolicies.yaml",
-        "fb041ee35f8e89b5bca566bb6e00cd67fccc30be8859998757333f2a40d79655",
+        "https://github.com/kyverno/kyverno/releases/download/v1.20.0/policies.kyverno.io_validatingpolicies.yaml",
+        "3fce1ee9de3cbd46149e27ae88a598f14d29ce5b6592c6dda068bb12394812b2",
+    ),
+    (
+        "https://github.com/kyverno/kyverno/releases/download/v1.20.0/policies.kyverno.io_imagevalidatingpolicies.yaml",
+        "c09720e5b662384336cc68bf328c38c67e17f661fed07e80d4217abb9ad9de98",
     ),
 ]
-GROUPS = {"kueue.x-k8s.io", "kyverno.io"}
+GROUPS = {"kueue.x-k8s.io", "policies.kyverno.io"}
 
 
 def strict(node):

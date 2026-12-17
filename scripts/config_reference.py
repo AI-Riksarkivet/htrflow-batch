@@ -360,7 +360,7 @@ def _agrees(surface: str, key: str) -> str:
 
 def _security(surface: str, key: str) -> str:
     if key.startswith("security.") and key not in SECURITY:
-        return "enforced by a Kyverno ClusterPolicy — cluster"
+        return "enforced by a Kyverno policy — cluster"
     return SECURITY.get(key, PUBLIC if key == RESULTS_BASE.get(surface) else NONE)
 
 

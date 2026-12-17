@@ -235,18 +235,18 @@ Each key is a key of its `values.yaml`.
 | `apply.rbac.enabled` | `values.yaml` | `false` | — | no secret — nobody |
 | `apply.gitCidrs` | `values.yaml` | *(empty)* | — | no secret — nobody |
 | `apply.gitPorts` | `values.yaml` | `[443]` | — | no secret — nobody |
-| `security.allowedImageRepos` | `values.yaml` | *(empty)* | — | enforced by a Kyverno ClusterPolicy — cluster |
+| `security.allowedImageRepos` | `values.yaml` | *(empty)* | — | enforced by a Kyverno policy — cluster |
 | `security.jobImageRepos` | `values.yaml` | *(empty)* | — | what a campaign or warm-up Job may run — cluster |
-| `security.requireModelRevision` | `values.yaml` | `false` | — | enforced by a Kyverno ClusterPolicy — cluster |
-| `security.policies.enabled` | `values.yaml` | `false` | — | enforced by a Kyverno ClusterPolicy — cluster |
+| `security.requireModelRevision` | `values.yaml` | `false` | — | enforced by a Kyverno policy — cluster |
+| `security.policies.enabled` | `values.yaml` | `false` | — | enforced by a Kyverno policy — cluster |
 | `security.policies.allowDisabled` | `values.yaml` | `false` | — | no admission policy at all — render |
 | `security.psaEnforce` | `values.yaml` | `baseline` | — | Pod Security Admission label — cluster |
 | `security.allowTagImages` | `values.yaml` | `false` | — | opens that digest gate — render |
-| `security.verifyImages.enabled` | `values.yaml` | `false` | — | enforced by a Kyverno ClusterPolicy — cluster |
-| `security.verifyImages.issuer` | `values.yaml` | *(empty)* | — | enforced by a Kyverno ClusterPolicy — cluster |
-| `security.verifyImages.subject` | `values.yaml` | *(empty)* | — | enforced by a Kyverno ClusterPolicy — cluster |
-| `security.verifyImages.imageReferences` | `values.yaml` | *(empty)* | — | enforced by a Kyverno ClusterPolicy — cluster |
-| `security.verifyImages.rekorUrl` | `values.yaml` | `https://rekor.sigstore.dev` | — | enforced by a Kyverno ClusterPolicy — cluster |
+| `security.verifyImages.enabled` | `values.yaml` | `false` | — | enforced by a Kyverno policy — cluster |
+| `security.verifyImages.issuer` | `values.yaml` | *(empty)* | — | enforced by a Kyverno policy — cluster |
+| `security.verifyImages.subject` | `values.yaml` | *(empty)* | — | enforced by a Kyverno policy — cluster |
+| `security.verifyImages.imageReferences` | `values.yaml` | *(empty)* | — | enforced by a Kyverno policy — cluster |
+| `security.verifyImages.rekorUrl` | `values.yaml` | `https://rekor.sigstore.dev` | — | enforced by a Kyverno policy — cluster |
 | `network.enabled` | `values.yaml` | `true` | — | no secret — nobody |
 | `network.defaultDeny` | `values.yaml` | `true` | — | no secret — nobody |
 | `network.iiifCidrs` | `values.yaml` | *(empty)* | — | no secret — nobody |

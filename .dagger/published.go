@@ -126,7 +126,7 @@ func (m *HtrflowBatch) ScanPublished(
 }
 
 // VerifyPublished runs the chart's own signature rule -- the verify-images
-// ClusterPolicy exactly as values-prod.yaml renders it -- against the three
+// ImageValidatingPolicy exactly as values-prod.yaml renders it -- against the three
 // digests this commit pins, through the Kyverno CLI the policy tests use.
 // Kyverno fetches each image's signature from the registry and its
 // transparency-log proof, as the admission webhook would. This is what

@@ -38,7 +38,7 @@ results_url: "http://localhost:30800/results"
 
 # Which registries a pipeline may pin, and whether every model needs a
 # 40-hex revision, are NOT settings of this file: they are Kyverno
-# ClusterPolicies the htrflow-batch chart ships
+# policies the htrflow-batch chart ships
 # (security.allowedImageRepos, security.requireModelRevision), enforced on
 # everything the namespace admits — and re-run against rendered/ by the
 # Kyverno CLI in this repo's CI, so a pull request still fails early.

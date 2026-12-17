@@ -4,17 +4,19 @@
 # so an unpinned model is a code-execution hole that opens later.
 #
 # The subject is any ConfigMap carrying a `pipeline.yaml` key: that key is
-# the htrflow steps document, parsed here with Kyverno's `parse_yaml` so the
+# the htrflow steps document, parsed here with Kyverno's `yaml.parse` so the
 # rule reads the structure the wrapper will. Only top-level steps are
-# walked, exactly as the converter's rule did. The `|| 'steps: []'` is what
-# passes every OTHER ConfigMap in the namespace straight through.
+# walked, exactly as the converter's rule did. A ConfigMap without the key
+# has no steps, which is what passes every OTHER ConfigMap in the namespace
+# straight through. Each level is asked for its type before it is read: a
+# document of another shape has no steps either, rather than an error with
+# no sentence in it.
 #
 # It matched `managed-by: converter` until 2026-09-14 (audit), which made
 # the rule skippable by anyone who can create a ConfigMap: leave the label
 # off and the pipeline is admitted unpinned. A label is a claim about an
 # object, not a property of it -- the `pipeline.yaml` key is the property.
-# `context` + `deny` rather than `foreach` for the reason spelled out in
-# images-pinned.yaml: the message names the model.
+# The message names the model.
 #
 # A model is pinned two different ways depending on who loads it (B63 Task
 # 22 fix round 2): YOLO's Ultralytics wrapper takes `model_settings.revision`
@@ -30,140 +32,107 @@
 # and `generation_settings` off a step's `settings` and passes
 # `model_settings | <whatever is left>` to the model, so a `revision: null`
 # or `model_kwargs: {}` BESIDE `model_settings` wins over the pinned one
-# inside it. The second rule refuses any other key under the `settings` of a
+# inside it. The third validation refuses any other key under the `settings` of a
 # step that loads a model (`settings.model` names the loader) -- the same
 # rule the converter's `validate` applies, so the author meets it first in
 # the pull request.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+#
+# A Hugging Face model with a processor is two downloads (audit 0923 D-6).
+# htrflow's TrOCR, WordLevelTrOCR, Donut and DiT load the model with
+# `model_kwargs` and then the processor -- tokenizer, image processor --
+# with `processor or model` and `processor_kwargs`, never `model_kwargs`. A
+# pin under model_kwargs alone leaves the processor on the repo's mutable
+# head, so for those loaders processor_kwargs needs its own 40-hex revision.
+# htrflow finds the loader by its lower-cased class name
+# (`get_model_by_name`), and so does the second validation. YOLO and PyLaia
+# download one repo with the top-level revision and have no processor.
+#
+# `data."pipeline.yaml"` is the only place the steps are read from (audit
+# 0923 D-7). A ConfigMap carrying the key under `binaryData` instead has no
+# steps here and was admitted, while a Job mounting it sees the same file.
+# Nothing the converter renders uses binaryData, so a pipeline ConfigMap (by
+# name) carries none at all, and no ConfigMap carries a binary
+# `pipeline.yaml`.
+{{- $rev := `('revision' in %[1]s && type(%[1]s.revision) == string && %[1]s.revision.matches('^[0-9a-f]{40}$'))` }}
+{{- $ms := "s.settings.model_settings" }}
+{{- $kwargs := `('%[2]s' in %[1]s && type(%[1]s.%[2]s) == map && %[3]s)` }}
+{{- $own := "['model', 'model_settings', 'generation_settings']" }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: htrflow-batch-model-revision-{{ .Release.Namespace }}
   labels: {{- include "htrflow-batch.labels" . | nindent 4 }}
 spec:
-  validationFailureAction: Enforce
-  background: true
-  rules:
-    - name: pipeline-models-pinned
-      match:
-        any:
-          - resources:
-              kinds: [ConfigMap]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: unpinned
-          variable:
-            jmesPath: >-
-              parse_yaml(request.object.data."pipeline.yaml" || 'steps: []').steps
-              | [?settings.model_settings.model]
-              | [?!(regex_match('^[0-9a-f]{40}$', settings.model_settings.revision || '')
-              || regex_match('^[0-9a-f]{40}$', settings.model_settings.model_kwargs.revision || ''))].settings.model_settings.model
-            default: []
-      validate:
-        message: >-
-          models not pinned to a revision: {{ `{{ join(', ', unpinned) }}` }}
-          — add revision: <40-character commit hash> under model_settings
-          (YOLO) or model_settings.model_kwargs (TrOCR and other Hugging
-          Face models, which also need it under
-          model_settings.processor_kwargs)
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(unpinned) }}"` }}
-                operator: GreaterThan
-                value: 0
-    # A Hugging Face model with a processor is two downloads (audit 0923
-    # D-6). htrflow's TrOCR, WordLevelTrOCR, Donut and DiT load the model
-    # with `model_kwargs` and then the processor -- tokenizer, image
-    # processor -- with `processor or model` and `processor_kwargs`, never
-    # `model_kwargs`. A pin under model_kwargs alone leaves the processor on
-    # the repo's mutable head, so for those loaders processor_kwargs needs
-    # its own 40-hex revision. htrflow finds the loader by its lower-cased
-    # class name (`get_model_by_name`), and so does this rule. YOLO and
-    # PyLaia download one repo with the top-level revision and have no
-    # processor.
-    - name: pipeline-processors-pinned
-      match:
-        any:
-          - resources:
-              kinds: [ConfigMap]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: unpinned
-          variable:
-            jmesPath: >-
-              parse_yaml(request.object.data."pipeline.yaml" || 'steps: []').steps
-              | [?settings.model_settings.model]
-              | [?contains(['trocr', 'wordleveltrocr', 'donut', 'dit'], to_lower(to_string(settings.model)))]
-              | [?!regex_match('^[0-9a-f]{40}$', settings.model_settings.processor_kwargs.revision || '')].settings.model_settings.model
-            default: []
-      validate:
-        message: >-
-          processors not pinned to a revision: {{ `{{ join(', ', unpinned) }}` }}
-          — TrOCR, WordLevelTrOCR, Donut and DiT load their processor
-          separately, with model_settings.processor_kwargs: add revision:
-          <40-character commit hash> there as well as under model_kwargs
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(unpinned) }}"` }}
-                operator: GreaterThan
-                value: 0
-    - name: pipeline-model-settings-only
-      match:
-        any:
-          - resources:
-              kinds: [ConfigMap]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: stray
-          variable:
-            jmesPath: >-
-              parse_yaml(request.object.data."pipeline.yaml" || 'steps: []').steps
-              | [?settings.model]
-              | [?length(keys(settings)[?!contains(['model', 'model_settings', 'generation_settings'], @)]) > `0`]
-              | [].join(': ', [step || '?', join(', ', keys(settings)[?!contains(['model', 'model_settings', 'generation_settings'], @)])])
-            default: []
-      validate:
-        message: >-
-          settings beside model_settings in a step that loads a model:
-          {{ `{{ join('; ', stray) }}` }} — htrflow merges them over
-          model_settings, so one there overrides a pinned revision; move
-          them under model_settings
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(stray) }}"` }}
-                operator: GreaterThan
-                value: 0
-    # `data."pipeline.yaml"` is the only place the two rules above read
-    # (audit 0923 D-7). A ConfigMap carrying the key under `binaryData`
-    # instead parsed as `steps: []` and was admitted, while a Job mounting
-    # it sees the same file. Nothing the converter renders uses binaryData,
-    # so a pipeline ConfigMap (by name) carries none at all, and no
-    # ConfigMap carries a binary `pipeline.yaml`.
-    - name: pipeline-not-in-binary-data
-      match:
-        any:
-          - resources:
-              kinds: [ConfigMap]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: hidden
-          variable:
-            jmesPath: >-
-              [contains(keys(request.object.binaryData || `{}`), 'pipeline.yaml'),
-              starts_with(request.object.metadata.name || '', 'htr-pipeline-')
-              && length(keys(request.object.binaryData || `{}`)) > `0`][?@]
-            default: []
-      validate:
-        message: >-
-          a pipeline may not be carried in binaryData, where the revision
-          rule cannot read it: put pipeline.yaml under data, and nothing
-          under binaryData in an htr-pipeline-* ConfigMap
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(hidden) }}"` }}
-                operator: GreaterThan
-                value: 0
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: true
+  matchConstraints:
+    {{- include "htrflow-batch.policyNamespace" . | nindent 4 }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  variables:
+    - name: doc
+      expression: >-
+        object.?data[?'pipeline.yaml'].hasValue() ? dyn(yaml.parse(object.data['pipeline.yaml'])) : dyn({})
+    # the steps that carry settings
+    - name: steps
+      expression: >-
+        type(variables.doc) == map && 'steps' in variables.doc && type(variables.doc.steps) == list
+        ? variables.doc.steps.filter(s, type(s) == map && 'settings' in s && type(s.settings) == map)
+        : []
+    # ... and of those, the ones whose model_settings name a model
+    - name: loaded
+      expression: >-
+        variables.steps.filter(s, 'model_settings' in s.settings && type({{ $ms }}) == map
+        && 'model' in {{ $ms }} && {{ $ms }}.model != null && {{ $ms }}.model != '')
+    - name: unpinned
+      expression: >-
+        variables.loaded.filter(s, !({{ printf $rev $ms }}
+        || {{ printf $kwargs $ms "model_kwargs" (printf $rev (printf "%s.model_kwargs" $ms)) }}))
+        .map(s, type({{ $ms }}.model) == string ? {{ $ms }}.model : '?')
+    - name: unpinnedProcessors
+      expression: >-
+        variables.loaded.filter(s, 'model' in s.settings && type(s.settings.model) == string
+        && s.settings.model.lowerAscii() in ['trocr', 'wordleveltrocr', 'donut', 'dit']
+        && !{{ printf $kwargs $ms "processor_kwargs" (printf $rev (printf "%s.processor_kwargs" $ms)) }})
+        .map(s, type({{ $ms }}.model) == string ? {{ $ms }}.model : '?')
+    - name: stray
+      expression: >-
+        variables.steps.filter(s, 'model' in s.settings && s.settings.model != null && s.settings.model != ''
+        && s.settings.exists(k, !(k in {{ $own }})))
+        .map(s, ('step' in s && type(s.step) == string && s.step != '' ? s.step : '?') + ': '
+        + s.settings.map(k, k).filter(k, !(k in {{ $own }})).map(k, string(k)).join(', '))
+    - name: binary
+      expression: object.?binaryData.orValue({})
+  validations:
+    - expression: size(variables.unpinned) == 0
+      messageExpression: >-
+        'models not pinned to a revision: ' + variables.unpinned.join(', ')
+        + ' — add revision: <40-character commit hash> under model_settings (YOLO)'
+        + ' or model_settings.model_kwargs (TrOCR and other Hugging Face models,'
+        + ' which also need it under model_settings.processor_kwargs)'
+    - expression: size(variables.unpinnedProcessors) == 0
+      messageExpression: >-
+        'processors not pinned to a revision: ' + variables.unpinnedProcessors.join(', ')
+        + ' — TrOCR, WordLevelTrOCR, Donut and DiT load their processor separately,'
+        + ' with model_settings.processor_kwargs: add revision: <40-character commit hash>'
+        + ' there as well as under model_kwargs'
+    - expression: size(variables.stray) == 0
+      messageExpression: >-
+        'settings beside model_settings in a step that loads a model: ' + variables.stray.join('; ')
+        + ' — htrflow merges them over model_settings, so one there overrides a pinned revision;'
+        + ' move them under model_settings'
+    - expression: >-
+        !('pipeline.yaml' in variables.binary)
+        && !(object.metadata.name.startsWith('htr-pipeline-') && size(variables.binary) > 0)
+      message: >-
+        a pipeline may not be carried in binaryData, where the revision
+        rule cannot read it: put pipeline.yaml under data, and nothing
+        under binaryData in an htr-pipeline-* ConfigMap
 {{- end }}

@@ -36,8 +36,8 @@ använder `context` + `deny`), som CEL inte har. Att byta nu, medan reglerna
 
 ## Klart när
 
-- [ ] De fyra fallen från B63 Task 22:s E2E (osignerad, opinnad, fel
+- [x] De fyra fallen från B63 Task 22:s E2E (osignerad, opinnad, fel
       registry, saknad modellrevision) avvisas med samma meningar av de nya
       reglerna på PoC-klustret, och den korrekta pipelinen släpps igenom.
-- [ ] Inga `ClusterPolicy`-objekt finns kvar i chartet.
-- [ ] Kyverno CLI i kampanjrepots CI ger samma utslag som klustret.
+- [x] Inga `ClusterPolicy`-objekt finns kvar i chartet.
+- [x] Kyverno CLI i kampanjrepots CI ger samma utslag som klustret.

@@ -2,16 +2,19 @@
 
 test_chart_render.py asserts on the *shape* of a rendered policy -- which
 kinds a rule matches, which field a condition reads. That cannot say whether
-the JMESPath inside actually refuses a given object, and every bypass the
+the expression inside actually refuses a given object, and every bypass the
 2026-09-17 audit found was a policy of the right shape that let the wrong
 object through. So these render the policies exactly as an install does and
 put a refused object and an admitted one through the Kyverno CLI, the same
 binary a campaigns repo's CI runs (`render.yml`, `KYVERNO_VERSION`).
 
 The CLI stands in for the admission request: `--userinfo` names the
-identity asking, and a values file sets `request.operation` and, for an
-UPDATE, `request.oldObject` -- the stored object the write replaces (see
-`_replacing` for how the CLI treats that value).
+identity asking, a values file sets `request.operation`, and a context file
+holds what a policy reads from the API server. For an UPDATE the CLI sends
+the object as its own `oldObject`, so a rule that compares a write with a
+DIFFERENT stored object cannot be put through it: those cases are in
+tests_live/test_policy_admission_live.py, which asks a cluster
+(`make policy-live`).
 """
 
 from __future__ import annotations
@@ -74,34 +77,54 @@ def admission(
     *,
     user: str | None = None,
     operation: str = "CREATE",
-    old: dict | None = None,
     cluster: list[dict] | None = None,
+    lookup: bool = False,
 ) -> tuple[str, str]:
     """("refused" | "admitted" | "not matched", CLI output) for one request.
 
     An error is neither verdict -- a policy the CLI cannot evaluate would
     otherwise read as "admitted" -- so it fails the test outright.
 
-    ``cluster`` is what a rule's `apiCall` finds on the API server: the CLI
-    answers those from the resources it was given, so these go into the
-    same file after ``resource``. They are checked too; a test on
-    ``resource`` alone reads the lines that name it.
+    ``cluster`` is what a policy's `resource.List` finds on the API server:
+    the CLI answers it from a context file.
+
+    ``lookup`` is for the signature policy, which asks a registry: an image
+    that is not there is an error from the lookup, and under the policy's
+    `failurePolicy: Fail` an error is a refusal. `--explain` prints the
+    images it checked.
     """
     res = tmp_path / "resource.yaml"
-    res.write_text(yaml.safe_dump_all([resource, *(cluster or [])]), encoding="utf-8")
+    res.write_text(yaml.safe_dump(resource), encoding="utf-8")
     cmd = ["kyverno", "apply", str(policy), "--resource", str(res), "--remove-color"]
-    global_values: dict = {"request.operation": operation}
-    if old is not None:
-        global_values["request.oldObject"] = _replacing(resource, old)
-    doc: dict = {
-        "apiVersion": "cli.kyverno.io/v1alpha1",
-        "kind": "Value",
-        "metadata": {"name": "request"},
-        "globalValues": global_values,
-    }
+    if lookup:
+        cmd.append("--explain")
     values = tmp_path / "values.yaml"
-    values.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    values.write_text(
+        yaml.safe_dump(
+            {
+                "apiVersion": "cli.kyverno.io/v1alpha1",
+                "kind": "Value",
+                "metadata": {"name": "request"},
+                "globalValues": {"request.operation": operation},
+            }
+        ),
+        encoding="utf-8",
+    )
     cmd += ["--values-file", str(values)]
+    if cluster:
+        context = tmp_path / "context.yaml"
+        context.write_text(
+            yaml.safe_dump(
+                {
+                    "apiVersion": "cli.kyverno.io/v1alpha1",
+                    "kind": "Context",
+                    "metadata": {"name": "cluster"},
+                    "spec": {"resources": cluster},
+                }
+            ),
+            encoding="utf-8",
+        )
+        cmd += ["--context-file", str(context)]
     if user is not None:
         info = tmp_path / "userinfo.yaml"
         info.write_text(
@@ -121,26 +144,16 @@ def admission(
     counts = _COUNTS.search(out)
     assert counts, out
     passed, failed, _, errored, _ = map(int, counts.groups())
+    if lookup and errored:
+        assert "failurePolicy: Fail" in policy.read_text(encoding="utf-8")
+        assert "failed to get imagedata" in out, out
+        return "refused", out
     assert errored == 0, out
     if failed:
         assert result.returncode != 0, out
         return "refused", out
     assert result.returncode == 0, out
     return ("admitted" if passed else "not matched"), out
-
-
-def _replacing(new: dict, old: dict) -> dict:
-    """`old` as a values entry that turns `new` INTO `old`.
-
-    The CLI starts `request.oldObject` from the resource under test and
-    deep-merges the values over it, so a key `old` simply lacks -- a label
-    the update adds -- would survive the merge. Each such key is sent as
-    null, which the merge does apply."""
-    out: dict = {key: None for key in new if key not in old}
-    for key, value in old.items():
-        both = isinstance(value, dict) and isinstance(new.get(key), dict)
-        out[key] = _replacing(new[key], value) if both else value
-    return out
 
 
 def configmap(name: str, labels: dict | None = None, data: dict | None = None) -> dict:
@@ -159,6 +172,15 @@ CONVERTER = {"htrflow.riksarkivet.se/managed-by": "converter"}
 
 
 # --- the harness itself: the rule that was already right stays right -------
+
+
+def test_a_request_from_nobody_is_not_an_identity_s(tmp_path: Path):
+    """The Kyverno CLI run without `--userinfo` sends no user. An identity
+    policy that read the name anyway was an evaluation error on every
+    ConfigMap -- neither verdict, in a run that checks a whole `rendered/`."""
+    policy = render_policy(tmp_path, "rbac-scope", "apply.rbac.enabled=true")
+    verdict, out = admission(tmp_path, policy, configmap("team-settings"))
+    assert verdict == "not matched", out
 
 
 def test_the_apply_identity_still_may_not_delete_a_foreign_object(tmp_path: Path):
@@ -195,10 +217,7 @@ def test_the_read_api_cannot_write_a_pipeline_or_a_campaign(
     campaign loads; overwriting `campaign-<name>` its volumes."""
     policy = render_policy(tmp_path, "rbac-scope")
     target = configmap(name, CONVERTER, data={"x": "y"})
-    old = target if operation == "UPDATE" else None
-    verdict, out = admission(
-        tmp_path, policy, target, user=WEB_SA, operation=operation, old=old
-    )
+    verdict, out = admission(tmp_path, policy, target, user=WEB_SA, operation=operation)
     assert verdict == "refused", out
 
 
@@ -206,10 +225,7 @@ def test_the_read_api_cannot_write_a_pipeline_or_a_campaign(
 def test_the_read_api_writes_a_campaign_status(tmp_path: Path, operation: str):
     policy = render_policy(tmp_path, "rbac-scope")
     status = configmap("campaign-kyrk-status", data={"state": "done"})
-    old = status if operation == "UPDATE" else None
-    verdict, out = admission(
-        tmp_path, policy, status, user=WEB_SA, operation=operation, old=old
-    )
+    verdict, out = admission(tmp_path, policy, status, user=WEB_SA, operation=operation)
     assert verdict == "admitted", out
 
 
@@ -499,10 +515,10 @@ def test_signature_verification_reaches_an_image_volume(tmp_path: Path):
     unverified_volume["spec"]["containers"][0]["image"] = (
         f"docker.io/library/x@{DIGEST}"
     )
-    verdict, out = admission(tmp_path, policy, unverified_volume)
+    verdict, out = admission(tmp_path, policy, unverified_volume, lookup=True)
     assert verdict == "refused", out
     assert f"{ALLOWED}/weights" in out
-    verdict, out = admission(tmp_path, policy, pod(None))
+    verdict, out = admission(tmp_path, policy, pod(None), lookup=True)
     assert verdict == "refused", out
     assert OURS in out
 
@@ -537,6 +553,25 @@ def test_a_debug_container_is_held_to_the_image_rules(
     assert verdict == "admitted", out
 
 
+@pytest.mark.parametrize(
+    "template", ["images-allowed", "images-pinned", "verify-images"]
+)
+def test_a_write_that_brings_no_image_is_not_judged(tmp_path: Path, template: str):
+    """A pod is updated all its life for reasons that are not its images:
+    the Job controller takes its finalizer off when it finishes. Judging
+    those writes would hold a pod admitted under an earlier allow-list in
+    Terminating, and ask the registry for its signature again each time. So
+    the image policies take a create, and an update whose images are not the
+    stored object's. The CLI's UPDATE is exactly the other kind -- the
+    object as its own `oldObject` -- which is all it can show; an update
+    that changes an image is in tests_live (`make policy-live`)."""
+    policy = render_policy(tmp_path, template)
+    unpinned = pod(None)
+    unpinned["spec"]["containers"][0]["image"] = f"{FOREIGN.split('@')[0]}:latest"
+    verdict, out = admission(tmp_path, policy, unpinned, operation="UPDATE")
+    assert verdict == "not matched", out
+
+
 # --- 3065: verification scoped to a list nothing enforces -----------------
 
 
@@ -554,7 +589,7 @@ def test_verification_alone_reaches_every_image(tmp_path: Path):
     )
     foreign = pod(None)
     foreign["spec"]["containers"][0]["image"] = FOREIGN
-    verdict, out = admission(tmp_path, policy, foreign)
+    verdict, out = admission(tmp_path, policy, foreign, lookup=True)
     assert verdict == "refused", out
     assert FOREIGN in out
 
@@ -567,20 +602,6 @@ def rbac_scope(tmp_path: Path) -> Path:
     return render_policy(tmp_path, "rbac-scope", "apply.rbac.enabled=true")
 
 
-def test_the_apply_identity_cannot_adopt_a_foreign_object(
-    tmp_path: Path, rbac_scope: Path
-):
-    """The delete rule reads the object's `managed-by` label, and the same
-    identity may patch every Job and ConfigMap in the namespace. Relabel,
-    then delete: the first step is where it has to stop."""
-    foreign = configmap("team-settings", data={"a": "b"})
-    relabelled = configmap("team-settings", CONVERTER, data={"a": "b"})
-    verdict, out = admission(
-        tmp_path, rbac_scope, relabelled, user=APPLY_SA, operation="UPDATE", old=foreign
-    )
-    assert verdict == "refused", out
-
-
 def test_the_apply_identity_cannot_write_an_unlabelled_object(
     tmp_path: Path, rbac_scope: Path
 ):
@@ -590,14 +611,12 @@ def test_the_apply_identity_cannot_write_an_unlabelled_object(
         tmp_path, rbac_scope, configmap("team-settings"), user=APPLY_SA
     )
     assert verdict == "refused", out
-    ours = configmap("campaign-kyrk", CONVERTER)
     verdict, out = admission(
         tmp_path,
         rbac_scope,
         configmap("campaign-kyrk", {}),
         user=APPLY_SA,
         operation="UPDATE",
-        old=ours,
     )
     assert verdict == "refused", out
 
@@ -609,7 +628,7 @@ def test_the_apply_identity_still_writes_what_it_rendered(
     verdict, out = admission(tmp_path, rbac_scope, ours, user=APPLY_SA)
     assert verdict == "admitted", out
     verdict, out = admission(
-        tmp_path, rbac_scope, ours, user=APPLY_SA, operation="UPDATE", old=ours
+        tmp_path, rbac_scope, ours, user=APPLY_SA, operation="UPDATE"
     )
     assert verdict == "admitted", out
 
@@ -623,7 +642,6 @@ def test_another_identity_is_not_held_to_the_apply_rules(
         configmap("team-settings", CONVERTER),
         user="system:serviceaccount:other:deployer",
         operation="UPDATE",
-        old=configmap("team-settings"),
     )
     assert verdict == "not matched", out
 
@@ -762,7 +780,7 @@ def test_what_the_converter_renders_is_admitted(
     verdict, out = admission(tmp_path, job_shape, job, user=APPLY_SA)
     assert verdict == "admitted", out
     verdict, out = admission(
-        tmp_path, job_shape, job, user=APPLY_SA, operation="UPDATE", old=job
+        tmp_path, job_shape, job, user=APPLY_SA, operation="UPDATE"
     )
     assert verdict == "admitted", out
     verdict, out = admission(tmp_path, job_shape, job, user="kubernetes-admin")
@@ -1209,11 +1227,11 @@ def test_what_kueue_adds_on_admission_is_not_refused(tmp_path: Path, job_shape: 
     _pod(started)["nodeSelector"] = {"topology.kubernetes.io/zone": "a"}
     kueue = "system:serviceaccount:kueue-system:kueue-controller-manager"
     verdict, out = admission(
-        tmp_path, job_shape, started, user=kueue, operation="UPDATE", old=batch
+        tmp_path, job_shape, started, user=kueue, operation="UPDATE"
     )
     assert verdict == "not matched", out
     verdict, out = admission(
-        tmp_path, job_shape, started, user=APPLY_SA, operation="UPDATE", old=started
+        tmp_path, job_shape, started, user=APPLY_SA, operation="UPDATE"
     )
     assert verdict == "admitted", out
     # The apply identity's second field manager hands `spec.suspend` to
@@ -1222,7 +1240,7 @@ def test_what_kueue_adds_on_admission_is_not_refused(tmp_path: Path, job_shape: 
     resumed["spec"]["suspend"] = False
     started["spec"]["suspend"] = True
     verdict, out = admission(
-        tmp_path, job_shape, resumed, user=APPLY_SA, operation="UPDATE", old=started
+        tmp_path, job_shape, resumed, user=APPLY_SA, operation="UPDATE"
     )
     assert verdict == "admitted", out
 
@@ -1252,8 +1270,6 @@ def test_the_job_image_can_be_held_to_the_wrapper_repository(tmp_path: Path):
 
 # --- D-2: the pause sync patches spec.active of a converter Job's Workload -
 
-WORKLOAD = f"{NAMESPACE}/Workload/job-kyrk-1a2b3"
-
 
 def workload(active: bool = True, owner: str | None = "kyrk") -> dict:
     meta: dict = {
@@ -1280,45 +1296,21 @@ def owner_job(name: str, labels: dict) -> dict:
     return found
 
 
-def _workload_verdict(verdict: str, out: str) -> str:
-    """The Workload's own verdict: its line, not the owner Job's, which the
-    CLI checks too."""
-    if verdict == "refused" and f"resource {WORKLOAD} failed" not in out:
-        return "admitted"
-    return verdict
-
-
-@pytest.mark.parametrize("active", [False, True])
-def test_the_apply_identity_pauses_and_resumes_a_converter_workload(
-    tmp_path: Path, rbac_scope: Path, active: bool
+def test_the_apply_identity_may_write_a_converter_workload(
+    tmp_path: Path, rbac_scope: Path
 ):
+    """The owner lookup finds the converter's Job. Flipping `spec.active`
+    against a stored Workload is in tests_live (`make policy-live`): the CLI
+    sends the object as its own `oldObject`."""
     verdict, out = admission(
         tmp_path,
         rbac_scope,
-        workload(active=active),
+        workload(),
         user=APPLY_SA,
         operation="UPDATE",
-        old=workload(active=not active),
         cluster=[owner_job("kyrk", CONVERTER)],
     )
     assert verdict == "admitted", out
-
-
-def test_the_apply_identity_changes_nothing_but_spec_active(
-    tmp_path: Path, rbac_scope: Path
-):
-    moved = workload()
-    moved["spec"]["queueName"] = "elsewhere"
-    verdict, out = admission(
-        tmp_path,
-        rbac_scope,
-        moved,
-        user=APPLY_SA,
-        operation="UPDATE",
-        old=workload(),
-        cluster=[owner_job("kyrk", CONVERTER)],
-    )
-    assert _workload_verdict(verdict, out) == "refused", out
 
 
 @pytest.mark.parametrize(
@@ -1339,11 +1331,10 @@ def test_the_apply_identity_cannot_pause_a_workload_it_did_not_render(
         workload(active=False, owner=owner),
         user=APPLY_SA,
         operation="UPDATE",
-        old=workload(active=True, owner=owner),
         cluster=cluster,
     )
-    assert _workload_verdict(verdict, out) == "refused", out
-    assert "apply-pauses-only-converter-workloads" in out
+    assert verdict == "refused", out
+    assert "may only pause or resume" in out
 
 
 # --- I-1: what a campaign or pipeline ConfigMap may hold -------------------

@@ -361,7 +361,7 @@ def test_the_policy_tests_run_the_kyverno_release_a_campaigns_repo_runs():
     """test_policy_admission.py stands in for a campaigns repo's policy job,
     and says so; that is only true while the CLI the dagger test container
     lifts is the release every campaigns CI template installs. Kyverno's
-    JMESPath and its CLI's admission stand-in both move between releases,
+    CEL libraries and its CLI's admission stand-in both move between releases,
     so a bump on one side alone would prove the policies against a binary
     no pull request runs (audit 0923 T-8)."""
     main_go = (ROOT / ".dagger" / "main.go").read_text(encoding="utf-8")

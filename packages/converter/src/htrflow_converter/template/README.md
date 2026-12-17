@@ -70,7 +70,7 @@ campaign **is** one Kubernetes Indexed Job:
 2. Add a new file under `campaigns/<name>.yaml` naming that pipeline and
    the volumes to run.
 3. Open a PR. CI runs `htrflow-campaigns validate` on it, then the
-   **Policy** job: the same Kyverno `ClusterPolicy` objects the cluster
+   **Policy** job: the same Kyverno policies the cluster
    admits against (`helm template` of the htrflow-batch chart's
    `templates/policies/*`), run with the Kyverno CLI over the manifests
    this PR renders. Digest pins, the image allow-list and — when the

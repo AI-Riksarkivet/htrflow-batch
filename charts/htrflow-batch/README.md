@@ -25,10 +25,10 @@ they are placeholders, never an install.
   ClusterQueue, LocalQueue and WorkloadPriorityClass objects and installs
   neither (`make install-kueue` on a dev cluster).
 - **Kyverno** when `security.policies.enabled` or
-  `security.verifyImages.enabled`. The policies are `kyverno.io/v1`
-  ClusterPolicies, which Kyverno deprecates in 1.19 and removes in 1.20:
-  stay on the 1.19 line (`make install-kyverno` pins it) until they are
-  ported.
+  `security.verifyImages.enabled`: a release that serves
+  `policies.kyverno.io/v1`. The policies are `ValidatingPolicy` and
+  `ImageValidatingPolicy` objects, written in CEL; they are tested against
+  Kyverno 1.20 (`make install-kyverno` pins it) and have been run on 1.19.
 - A **session Secret** (`results.sessionSecret`, key `key`: 32 random
   bytes, base64) that seals login sessions. Not needed with
   `web.enabled: false`.
@@ -63,6 +63,11 @@ renders.
 A breaking change is refused at render time, in a sentence that names the
 value to change. The steps still worth knowing:
 
+- **0.21**: the policies are `policies.kyverno.io/v1` objects. The old
+  `kyverno.io/v1` ClusterPolicies leave the release in the same upgrade,
+  so check the namespace is enforced afterwards (the changelog entry says
+  how). An Argo CD Application that ignores differences on `ClusterPolicy`
+  no longer needs to.
 - **0.16**: results are read through the results proxy. `results.sessionSecret`
   is required, `resultsUrl` must end in `/results`, and `converter.yaml`'s
   `results_url` is set to the same value in every campaigns repo.
@@ -93,6 +98,49 @@ The `nvidia` RuntimeClass and the device-plugin DaemonSet belong to
 `charts/htrflow-devstack`, whose README has their recipe.
 
 ## Changelog
+
+### 0.21.0 — 2026-12-17 (the policies as Kyverno `ValidatingPolicy` and `ImageValidatingPolicy`)
+
+Kyverno 1.20 refuses to create or update a `kyverno.io/v1` ClusterPolicy
+and, by its own account, no longer runs the ones it has: an upgrade of this
+chart on such a cluster was denied at the first policy. The policies are
+now `policies.kyverno.io/v1` objects written in CEL. They
+refuse and admit what the old ones did, in the same sentences. No value is
+added, renamed or removed, and no image moves.
+
+Changed:
+- Six ClusterPolicies become eight objects, still cluster-scoped and still
+  named for the namespace they hold:
+  `htrflow-batch-images-pinned-<ns>`, `-images-allowed-<ns>`,
+  `-model-revision-<ns>`, `-job-shape-<ns>`, `-configmap-keys-<ns>` (the
+  ConfigMap half of job-shape), `-rbac-scope-web-<ns>` and
+  `-rbac-scope-apply-<ns>` (one per identity, each rendered only with its
+  identity), all `ValidatingPolicy`; and `-verify-images-<ns>`, an
+  `ImageValidatingPolicy`.
+- A policy is limited to the release namespace by a `namespaceSelector` on
+  `kubernetes.io/metadata.name`, and to the identity it holds by a
+  `matchCondition` on the requesting user.
+- The three image policies judge a write that brings an image: a create,
+  or an update whose images are not the stored object's. An update that
+  changes no image, such as the finalizer coming off a finished pod, is
+  not judged, so it cannot be held by a pod admitted before the policies
+  and does not ask the registry for a signature again.
+- The signature policy's webhook is given 30 seconds: reading a signature
+  and its transparency-log entry takes several.
+
+Upgrading: `helm upgrade` creates the new objects and deletes the old
+ClusterPolicies, which Kyverno 1.20 still allows. An Argo CD sync does the
+same when it prunes; without pruning, delete the six
+`htrflow-batch-*-<ns>` ClusterPolicies by hand. Then:
+
+    kubectl get validatingpolicies,imagevalidatingpolicies
+    kubectl -n <ns> run probe --image=busybox:latest --restart=Never --dry-run=server
+
+Every policy reads `READY true`, and the second command is refused with
+"image must be pinned by digest". A campaigns repo's CI needs no change:
+the Kyverno 1.19 CLI its workflow installs reads these policies too.
+`htrflow-campaigns init` now writes 1.20 (`KYVERNO_VERSION` and its two
+checksums), the release the policies are tested with.
 
 ### 0.20.1 — 2026-12-08 (v0.14.1: the wrapper on htrflow at `ad686f55`, whose stored ALTO has words and block outlines on the page and split words marked)
 
