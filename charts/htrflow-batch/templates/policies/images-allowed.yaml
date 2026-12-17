@@ -11,13 +11,12 @@
 # `ghcr.io/riksarkivet-evil`. The repository is the part before `@`; the
 # digest pin itself is the images-pinned policy's job.
 #
-# The Pod rules walk `ephemeralContainers` as well (2026-09-14, audit): a
-# `kubectl debug` attaches one to a running pod, and it runs an image of the
-# debugger's choosing on the GPU node in the target's namespaces. The Job
-# rules do not, because Kubernetes forbids ephemeral containers in a pod
-# template -- there is nothing there to walk.
+# `ephemeralContainers` are walked as well (2026-09-14, audit): a `kubectl
+# debug` attaches one to a running pod, and it runs an image of the
+# debugger's choosing on the GPU node in the target's namespaces; see
+# images-pinned.yaml for the subresource that request arrives on.
 #
-# Both walk image volumes too (`volumes[].image.reference`, 2026-09-17
+# Image volumes are walked too (`volumes[].image.reference`, 2026-09-17
 # audit, 3061): the kubelet pulls one like a container image, over the
 # node's network and outside the pod's egress policy, and mounts whatever it
 # holds -- weights included. An image volume is an image.
@@ -25,90 +24,29 @@
 # This covers EVERY pod in the namespace, the platform's own included: an
 # image outside these prefixes cannot start here, so a supporting workload
 # from another registry (charts/htrflow-devstack's RustFS, say) needs its
-# prefix on this list too. `context` + `deny` rather than `foreach` for the
-# reason spelled out in images-pinned.yaml: the message names the image.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# prefix on this list too. The message names the image.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: htrflow-batch-images-allowed-{{ .Release.Namespace }}
-  annotations:
-    pod-policies.kyverno.io/autogen-controllers: none
   labels: {{- include "htrflow-batch.labels" . | nindent 4 }}
 spec:
-  validationFailureAction: Enforce
-  # false: Kyverno refuses a background policy that matches a subresource
-  background: false
-  rules:
-    - name: job-images-allowed
-      match:
-        any:
-          - resources:
-              kinds: [Job]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: foreign
-          variable:
-            jmesPath: >-
-              request.object.spec.template.spec.[[containers, initContainers][].image, volumes[].image.reference][]
-              | [?!regex_match({{ $re | squote }}, split(@, '@')[0])]
-            default: []
-      validate:
-        message: >-
-          image is not from an allowed repository: {{ `{{ join(', ', foreign) }}` }}
-          — allowed: {{ $allowed }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(foreign) }}"` }}
-                operator: GreaterThan
-                value: 0
-    - name: pod-images-allowed
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: foreign
-          variable:
-            jmesPath: >-
-              request.object.spec.[[containers, initContainers, ephemeralContainers][].image, volumes[].image.reference][]
-              | [?!regex_match({{ $re | squote }}, split(@, '@')[0])]
-            default: []
-      validate:
-        message: >-
-          image is not from an allowed repository: {{ `{{ join(', ', foreign) }}` }}
-          — allowed: {{ $allowed }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(foreign) }}"` }}
-                operator: GreaterThan
-                value: 0
-    - name: debug-images-allowed
-      match:
-        any:
-          - resources:
-              kinds: [Pod/ephemeralcontainers]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: foreign
-          variable:
-            jmesPath: >-
-              request.object.spec.ephemeralContainers[].image
-              | [?!regex_match({{ $re | squote }}, split(@, '@')[0])]
-            default: []
-      validate:
-        # `kubectl debug` is an update to a running Pod: Kyverno's default
-        # skips a rule whose violation the old object already had.
-        allowExistingViolations: false
-        message: >-
-          image is not from an allowed repository: {{ `{{ join(', ', foreign) }}` }}
-          — allowed: {{ $allowed }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(foreign) }}"` }}
-                operator: GreaterThan
-                value: 0
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    # false: a subresource request is not something a background scan replays
+    background:
+      enabled: false
+  {{- include "htrflow-batch.policyImagesMatch" . | nindent 2 }}
+  variables:
+    {{- include "htrflow-batch.policyImagesVariables" . | nindent 4 }}
+    - name: foreign
+      expression: >-
+        variables.images.filter(i, !i.split('@')[0].matches({{ $re | toJson }}))
+  validations:
+    - expression: size(variables.foreign) == 0
+      messageExpression: >-
+        'image is not from an allowed repository: ' + variables.foreign.join(', ')
+        + {{ printf " — allowed: %s" $allowed | toJson }}
 {{- end }}

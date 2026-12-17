@@ -5,106 +5,44 @@
 # Cluster-scoped object, so a second release in another namespace needs its
 # own name — hence the namespace suffix.
 #
-# Autogen is off and the Job rule is written out rather than derived from
-# the Pod one: the Kyverno CLI in a campaigns repo's CI then runs exactly
-# the rule the cluster runs, and a rejected Job is named by ONE message
-# instead of two.
+# No autogen: the Job is matched by name beside the Pod, so the Kyverno CLI
+# in a campaigns repo's CI runs exactly the rule the cluster runs, and a
+# rejected Job is named by ONE message instead of two.
 #
-# The Pod rules walk `ephemeralContainers` as well (2026-09-14, audit): a
-# `kubectl debug` attaches one to a running pod, and it runs an image of the
-# debugger's choosing on the GPU node in the target's namespaces. The Job
-# rules do not, because Kubernetes forbids ephemeral containers in a pod
-# template -- there is nothing there to walk.
+# `ephemeralContainers` are walked as well (2026-09-14, audit): a `kubectl
+# debug` attaches one to a running pod, and it runs an image of the
+# debugger's choosing on the GPU node in the target's namespaces. That
+# request is on the `pods/ephemeralcontainers` subresource, which a rule on
+# pods alone does not see, so the subresource is matched by name. A Job's
+# pod template cannot carry one, so there the list is simply empty.
 #
 # Both walk image volumes too (`volumes[].image.reference`, 2026-09-17
 # audit, 3061): the kubelet pulls one like a container image, and a tag
 # there is as mutable as a tag on a container.
 #
-# `context` + `deny`, not `foreach`: a message may not name a `foreach`
-# element (Kyverno rejects `element.image` outside the loop), and a message
-# that does not say WHICH image is wrong sends its reader hunting. The
-# context entry collects the offending images; the message lists them.
-# Kyverno's own curly-brace variables are Helm raw literals so Helm hands
-# them through untouched.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# The message lists the images that are wrong: one that does not say WHICH
+# image sends its reader hunting.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: htrflow-batch-images-pinned-{{ .Release.Namespace }}
-  annotations:
-    pod-policies.kyverno.io/autogen-controllers: none
   labels: {{- include "htrflow-batch.labels" . | nindent 4 }}
 spec:
-  validationFailureAction: Enforce
-  # false: Kyverno refuses a background policy that matches a subresource
-  background: false
-  rules:
-    - name: job-images-pinned
-      match:
-        any:
-          - resources:
-              kinds: [Job]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: unpinned
-          variable:
-            jmesPath: >-
-              request.object.spec.template.spec.[[containers, initContainers][].image, volumes[].image.reference][]
-              | [?!regex_match('^\S+@sha256:[0-9a-f]{64}$', @)]
-            default: []
-      validate:
-        message: >-
-          image must be pinned by digest: {{ `{{ join(', ', unpinned) }}` }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(unpinned) }}"` }}
-                operator: GreaterThan
-                value: 0
-    - name: pod-images-pinned
-      match:
-        any:
-          - resources:
-              kinds: [Pod]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: unpinned
-          variable:
-            jmesPath: >-
-              request.object.spec.[[containers, initContainers, ephemeralContainers][].image, volumes[].image.reference][]
-              | [?!regex_match('^\S+@sha256:[0-9a-f]{64}$', @)]
-            default: []
-      validate:
-        message: >-
-          image must be pinned by digest: {{ `{{ join(', ', unpinned) }}` }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(unpinned) }}"` }}
-                operator: GreaterThan
-                value: 0
-    - name: debug-images-pinned
-      match:
-        any:
-          - resources:
-              kinds: [Pod/ephemeralcontainers]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      context:
-        - name: unpinned
-          variable:
-            jmesPath: >-
-              request.object.spec.ephemeralContainers[].image
-              | [?!regex_match('^\S+@sha256:[0-9a-f]{64}$', @)]
-            default: []
-      validate:
-        # `kubectl debug` is an update to a running Pod: Kyverno's default
-        # skips a rule whose violation the old object already had.
-        allowExistingViolations: false
-        message: >-
-          image must be pinned by digest: {{ `{{ join(', ', unpinned) }}` }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(unpinned) }}"` }}
-                operator: GreaterThan
-                value: 0
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    # false: a subresource request is not something a background scan replays
+    background:
+      enabled: false
+  {{- include "htrflow-batch.policyImagesMatch" . | nindent 2 }}
+  variables:
+    {{- include "htrflow-batch.policyImagesVariables" . | nindent 4 }}
+    - name: unpinned
+      expression: >-
+        variables.images.filter(i, !i.matches(r'^\S+@sha256:[0-9a-f]{64}$'))
+  validations:
+    - expression: size(variables.unpinned) == 0
+      messageExpression: >-
+        'image must be pinned by digest: ' + variables.unpinned.join(', ')
 {{- end }}
