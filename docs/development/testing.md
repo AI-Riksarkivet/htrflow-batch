@@ -55,6 +55,25 @@ The Go test reads the order of `publish-docker`'s gates from the dagger
 module's syntax tree, so a gate commented out or moved after the push fails
 it. It needs no engine; `ci.yml` runs it in a job of its own.
 
+**The chart's policies, on a cluster:**
+
+```bash
+make policy-live                # needs cluster-admin, Kyverno and Kueue
+```
+
+Level 1 puts every policy through the Kyverno CLI: a refused object and an
+admitted one for each rule. The CLI cannot make three kinds of request, and
+this target makes them of a cluster's own admission controller: an update
+judged against a different stored object (relabelling a foreign ConfigMap,
+changing a Workload), a debug container added through
+`pods/ephemeralcontainers`, and a signature Kyverno itself reads from the
+registry. It also shows that the cluster's Kyverno accepts the policies and
+reports them ready. It makes a namespace of its own with the production
+profile's policies, and removes both; every request it judges is a
+server-side dry run. Run it after a change to
+`charts/htrflow-batch/templates/policies/` and after a Kyverno upgrade. CI
+does not run it: CI has no cluster.
+
 ## The generated files CI checks are current
 
 Three files in this repository are printed by a script and committed, and in

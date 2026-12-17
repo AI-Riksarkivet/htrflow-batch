@@ -1907,7 +1907,7 @@ def main(argv: list[str] | None = None) -> int:
         "pipelines/ — including that every pipeline image is digest-pinned, "
         "which the renderer needs. NOT the cluster's policy: which "
         "registries an image may come from, and whether every model carries "
-        "a revision, are Kyverno ClusterPolicies the htrflow-batch chart "
+        "a revision, are Kyverno policies the htrflow-batch chart "
         "ships (security.allowedImageRepos, security.requireModelRevision). "
         "The Kyverno CLI runs them over rendered/ in this repo's CI.",
     )

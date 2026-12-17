@@ -112,20 +112,20 @@ credentials ([Security → The results boundary](../how-it-works/security.md#the
 | Key | Default | Description |
 |-----|---------|-------------|
 | `web.enabled` | `true` | `false` renders neither the web front nor the results proxy, which serves only it, and asks for none of the values only they read (`resultsUrl`, `results.sessionSecret`). Campaigns still run and publish to the bucket; nothing serves a browser |
-| `security.allowedImageRepos` | `[]` | Repository prefixes any Job or Pod in the namespace may pin, enforced by a ClusterPolicy when `security.policies.enabled`; empty = no policy. Namespace-wide on purpose, so supporting workloads (the devstack's RustFS) need their prefix here too |
+| `security.allowedImageRepos` | `[]` | Repository prefixes any Job or Pod in the namespace may pin, enforced by a Kyverno policy when `security.policies.enabled`; empty = no policy. Namespace-wide on purpose, so supporting workloads (the devstack's RustFS) need their prefix here too |
 | `security.jobImageRepos` | `[]` | The exact repositories (the part before `@sha256:`) a campaign or warm-up Job's images may come from, enforced by the `job-shape` policy. `allowedImageRepos` admits every repository the namespace runs, the web and converter images included; this narrows the converter's Jobs to the wrapper's. Empty = no narrowing |
-| `security.requireModelRevision` | `false` | Every model in a pipeline ConfigMap must carry a 40-hex revision, enforced by a ClusterPolicy when `security.policies.enabled`. The rules and messages are in [Campaign & Pipeline YAML](campaign-yaml.md#pipeline-file-pipelinesidyaml) |
-| `security.policies.enabled` | `false` | Render the Kyverno ClusterPolicies, all `Enforce`: digest pin, allow-list, model revision, `rbac-scope` and `job-shape` ([Security](../how-it-works/security.md)). **Kyverno must be installed.** The chart and converter must be the same release, since `job-shape` compares the Jobs' scripts |
+| `security.requireModelRevision` | `false` | Every model in a pipeline ConfigMap must carry a 40-hex revision, enforced by a Kyverno policy when `security.policies.enabled`. The rules and messages are in [Campaign & Pipeline YAML](campaign-yaml.md#pipeline-file-pipelinesidyaml) |
+| `security.policies.enabled` | `false` | Render the Kyverno policies (`ValidatingPolicy`, all with action `Deny`): digest pin, allow-list, model revision, `rbac-scope` and `job-shape` ([Security](../how-it-works/security.md)). **Kyverno must be installed.** The chart and converter must be the same release, since `job-shape` compares the Jobs' scripts |
 | `security.policies.allowDisabled` | `false` | With the policies off, the chart refuses to render unless this is `true`, so an install that enforces nothing says so |
 | `security.psaEnforce` | `baseline` | Pod Security level `make psa-labels` enforces on the namespace (warn/audit are always `restricted`). Every pod in both charts is restricted-clean — `restricted` is worth trying |
 | `security.allowTagImages` | `false` | Accept a `:tag` reference for `web.image` instead of an `@sha256:` pin. Tag images get `imagePullPolicy: Always` so a re-pushed `:dev` lands on the next rollout |
-| `security.verifyImages.enabled` | `false` | Renders a Kyverno `ClusterPolicy` that refuses any Pod in the namespace whose image is not cosign keyless-signed |
+| `security.verifyImages.enabled` | `false` | Renders a Kyverno `ImageValidatingPolicy` that refuses any Pod in the namespace whose image is not cosign keyless-signed |
 | `security.verifyImages.issuer` / `subject` | `""` | OIDC issuer and subject of the signing identity — both required when enabled |
 | `security.verifyImages.imageReferences` | `[]` | The images the signature check applies to; Kyverno admits any image outside them unverified. Empty means every image (`"*"`), or `allowedImageRepos` with `*` appended while `security.policies.enabled` renders the allow-list policy that refuses everything else. A list you set is used as given |
 | `security.verifyImages.rekorUrl` | `https://rekor.sigstore.dev` | |
 
 `security.allowedImageRepos` and `security.requireModelRevision` are the
-real inputs to those two rules: the ClusterPolicies apply to every Job, Pod
+real inputs to those two rules: the policies apply to every Job, Pod
 and pipeline ConfigMap the namespace admits, which a rule inside the
 converter could not see. A campaigns repo's CI runs the same policies over
 `rendered/` with the Kyverno CLI — see
@@ -133,9 +133,9 @@ converter could not see. A campaigns repo's CI runs the same policies over
 
 !!! note "The image policies match `Job`/`Pod` directly, not their controllers"
 
-    The two image `ClusterPolicy` objects carry
-    `pod-policies.kyverno.io/autogen-controllers: none`, so Kyverno does not
-    generate matching rules for a `Deployment` or `StatefulSet` — only the
+    The image policies name `jobs` and `pods` and ask Kyverno to
+    generate no rules for other controllers, so a `Deployment` or
+    `StatefulSet` is never matched — only the
     literal `Job`/`Pod` kinds are checked. `web.image` is a `Deployment`: a
     bad image there is admitted by `helm upgrade` (the `Deployment` itself
     is never matched) and only refused when its `ReplicaSet` tries to create

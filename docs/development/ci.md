@@ -25,7 +25,7 @@ lists what the module exposes on your checkout.
 | `scan-json` | `scan` with JSON output that never fails the call; what `make scan` runs |
 | `scan-sarif` | Trivy over one built image (`--image wrapper\|web\|campaigns`) as a SARIF report: `CRITICAL,HIGH`, unfixed findings included, never fails on findings; what `security.yml` uploads to the Security tab, while `scan`, `scan-web` and `scan-campaigns` stay the gates |
 | `scan-published` | Trivy over a published image by the digest this commit pins (`--image wrapper\|web\|campaigns`, `--arch`), pulled, not rebuilt: what clusters run now, where the scans above cover the next release |
-| `verify-published` | the chart's verify-images `ClusterPolicy`, rendered with `values-prod.yaml`, run by the Kyverno CLI against those three pinned digests: their Sigstore signatures and transparency-log entries, checked the way the admission webhook checks them |
+| `verify-published` | the chart's verify-images `ImageValidatingPolicy`, rendered with `values-prod.yaml`, run by the Kyverno CLI against those three pinned digests: their Sigstore signatures and transparency-log entries, checked the way the admission webhook checks them |
 | `entrypoints-published` | every program the chart, the compose stack and the Argo CD hook start from the web and converter images (`publishedEntrypoints` in `.dagger/published.go`, which a test holds to the tree), looked up in the digests this commit pins: a chart that starts a program its pinned image predates fails here instead of crash-looping on install |
 | `publish-docker` | refuses a tag already on the registry, then tests, builds, runs the driver test (wrapper) and the Trivy CRITICAL gate on the image it will push, pushes it (`--component wrapper\|web\|campaigns`) and returns its reference with the digest; passes `--base-revision` on to the wrapper build ([Releasing](releasing.md#publishing)) |
 | `check-tag-free` | `publish-docker`'s "never overwrite a tag" check on its own: fails when the tag (or, with `--tag-suffix`, the suffixed or the bare tag) is on the registry or the registry gives no answer |
@@ -95,7 +95,9 @@ than a certificate error, since node does not read the system store.
 - **Cluster:** `install-kueue` (Kueue's Helm chart at `KUEUE_VERSION`),
   `install-kyverno` (the admission
   controller `security.policies.enabled` needs, at
-  `KYVERNO_CHART_VERSION`), `install-devstack`, `psa-labels`,
+  `KYVERNO_CHART_VERSION`), `policy-live` (the chart's policies asked of
+  the cluster's own admission controller, in a namespace it makes and
+  removes — see [Testing](testing.md)), `install-devstack`, `psa-labels`,
   `campaigns-apply` (render a campaigns repo, server-side apply its
   pipelines then its campaigns, sync each campaign's pause; `PRUNE=1` adds
   `--prune`), `e2e` (validate, apply, then block until every campaign Job
@@ -209,7 +211,7 @@ Everything else moves by hand, in a pull request of its own.
 | Tool and chart images | image values in both charts' `values.yaml`, `.docker/docker-compose.yml`, the image constants in `.dagger/main.go`, digest-pinned `run:` images in workflows and actions, `TRIVY_IMAGE` in the `Makefile` — each as tag plus digest | by hand: `docker buildx imagetools inspect <ref>` gives the digest of the new tag |
 | Python dependencies | `uv.lock` (workspace) | Dependabot; by hand, `uv lock --upgrade` (or `--upgrade-package <name>`) |
 | Frontend dependencies | `frontend/bun.lock` | Dependabot, except a new TypeScript major, held until svelte-check supports it without an experimental flag; by hand, `bun update` in `frontend/` |
-| Kyverno | `KYVERNO_CHART_VERSION` in the `Makefile`; `kyvernoCliImage` in `.dagger/main.go`; `KYVERNO_VERSION` and its checksums in the converter's CI templates | by hand, all on the 1.19 line: the chart's policies are `kyverno.io/v1` ClusterPolicies, deprecated in Kyverno 1.19 and removed in 1.20, so a bump past it waits for their port to the CEL policy types |
+| Kyverno | `KYVERNO_CHART_VERSION` in the `Makefile`; `kyvernoCliImage` in `.dagger/main.go`; `KYVERNO_VERSION` and its checksums in the converter's CI templates | by hand, all on the same release line (1.20): the policy tests, a campaigns repo's CI and the dev cluster then run the same Kyverno. The chart's policies are `policies.kyverno.io/v1` objects; the `kyverno.io/v1` ClusterPolicy kind they replaced is refused by Kyverno 1.20 |
 | Dagger engine | `engineVersion` in `dagger.json`; the CLI version, its checksums and the engine digest in `.github/actions/setup-dagger`; the SDK modules in `.dagger/go.mod` | by hand, all in one PR: a test fails until the action's version equals `engineVersion`. Dependabot moves the module's other Go dependencies |
 | Universal Viewer fork | `UV4_REF` commit in `.docker/htrflow-web.dockerfile` | by hand, its own PR — `.docker/uv4-uv-html.patch` may need re-deriving |
 | htrflow source for the wrapper's base | `ARG HTRFLOW_REF` in the wrapper dockerfile | by hand, its own PR, with `make lock-htrflow-base` — the lock, the base and the wrapper on it must be re-verified |

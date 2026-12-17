@@ -51,13 +51,14 @@ only in the hook's Job: `validate --rendered`, which refuses a checkout whose
 `rendered/` is not its own render, and then `apply`, into the hook's own
 namespace. That makes Kyverno the admission step between a merged commit and
 a running pod. With `security.policies.enabled`, the API server applies the
-chart's `ClusterPolicy` objects to every Job, Pod and pipeline ConfigMap in
+chart's policies (`ValidatingPolicy` and `ImageValidatingPolicy` objects,
+written in CEL) to every Job, Pod and pipeline ConfigMap in
 the namespace, whoever wrote it, and the campaigns repo's CI can run the same
 policies over `rendered/` with the Kyverno CLI. The image rules also cover
-ephemeral containers — a rule of their own matches the
-`pods/ephemeralcontainers` subresource that `kubectl debug` goes through, and
-checks the added container even though the Pod it joins was admitted before —
-and image volumes
+ephemeral containers — they match the
+`pods/ephemeralcontainers` subresource that `kubectl debug` goes through, so
+the added container is checked even though the Pod it joins was admitted
+before — and image volumes
 (`volumes[].image.reference`), which the kubelet pulls like a container
 image and which can carry model weights.
 The revision rule applies to every ConfigMap with a `pipeline.yaml` key.
@@ -65,18 +66,18 @@ The revision rule applies to every ConfigMap with a `pipeline.yaml` key.
 RBAC grants a verb over a resource *type*, not one object, so two grants are
 wider than the code needs: the read API's `create`/`patch` on ConfigMaps, and
 the apply identity's `create`, `patch` and `delete` on Jobs and ConfigMaps.
-The `rbac-scope` policy narrows both by matching on the requesting
-ServiceAccount (`background: false`, since a background scan has no
-requester to match).
+The two `rbac-scope` policies narrow them, one per identity, each with a
+match condition on the requesting ServiceAccount (and no background scan,
+which has no requester to match).
 
 | Control | Where | What it closes |
 |---|---|---|
 | **Digest pin**: `security.policies.enabled` | Kyverno `htrflow-batch-images-pinned-<namespace>`, at admission for every Job and Pod, and in CI | A mutable tag changing what a pipeline id means. `validate` also refuses an `image:` that is not `@sha256:`-pinned |
 | **Image allow-list**: `security.allowedImageRepos` | Kyverno `htrflow-batch-images-allowed-<namespace>`, in the same places. An empty list renders no policy | Images from any registry. The match is a path prefix, so an organisation-wide prefix admits every repository in it; name exact repositories when that organisation has other writers |
 | **Model revision**: `security.requireModelRevision` | Kyverno `htrflow-batch-model-revision-<namespace>`, on any ConfigMap with a `pipeline.yaml` key, and in CI; `validate` and the wrapper check the same shape ([Pipeline file](../reference/campaign-yaml.md)) | An unpinned Hugging Face repo swapping its weights, or its processor's, under the same pipeline id |
-| **Read API write scope**: `security.policies.enabled` | Kyverno `htrflow-batch-rbac-scope-<namespace>`, on every ConfigMap write by the web ServiceAccount | The read API overwriting a pipeline ConfigMap, and so choosing the weights the next campaign loads |
-| **Apply identity scope**: `security.policies.enabled` with `apply.rbac.enabled` | The same policy, on every Job or ConfigMap the apply ServiceAccount writes or deletes (it must carry the converter's `managed-by` label, before and after), and on Workloads (only `spec.active`, only on a converter Job's Workload) | A pruning identity reaching an object it never rendered, or patching any Workload field but the pause |
-| **Job shape**: `security.policies.enabled` | Kyverno `htrflow-batch-job-shape-<namespace>` (`charts/htrflow-batch/templates/policies/_job-shape.tpl`), on every converter-labelled or campaign/warm-up-labelled Job and every Job the apply identity writes, and in CI. A Job must match the converter's render exactly, so the chart and the converter must come from the same release. It also refuses a keyless `operator: Exists` toleration and host namespaces, and any key but `volumes.txt` / `pipeline.yaml` in the converter's ConfigMaps | A stolen apply token running a pod of its own choosing, a `converter.yaml` naming another Secret or volume, or a pipeline read from where the revision rule never looked |
+| **Read API write scope**: `security.policies.enabled` | Kyverno `htrflow-batch-rbac-scope-web-<namespace>`, on every ConfigMap write by the web ServiceAccount | The read API overwriting a pipeline ConfigMap, and so choosing the weights the next campaign loads |
+| **Apply identity scope**: `security.policies.enabled` with `apply.rbac.enabled` | Kyverno `htrflow-batch-rbac-scope-apply-<namespace>`, on every Job or ConfigMap the apply ServiceAccount writes or deletes (it must carry the converter's `managed-by` label, before and after), and on Workloads (only `spec.active`, only on a converter Job's Workload) | A pruning identity reaching an object it never rendered, or patching any Workload field but the pause |
+| **Job shape**: `security.policies.enabled` | Kyverno `htrflow-batch-job-shape-<namespace>` (`charts/htrflow-batch/templates/policies/_job-shape.tpl`), on every converter-labelled or campaign/warm-up-labelled Job and every Job the apply identity writes, and in CI. A Job must match the converter's render exactly, so the chart and the converter must come from the same release. It also refuses a keyless `operator: Exists` toleration and host namespaces, and, as `htrflow-batch-configmap-keys-<namespace>`, any key but `volumes.txt` / `pipeline.yaml` in the converter's ConfigMaps | A stolen apply token running a pod of its own choosing, a `converter.yaml` naming another Secret or volume, or a pipeline read from where the revision rule never looked |
 | **Signed images**: `security.verifyImages.*` (cosign keyless, Sigstore bundles) | Kyverno, at admission for every Pod, image volumes included. CI runs the rule against the published digests ([CI](../development/ci.md)) | Images not built by the CI identity you name. Needs the image signed at publish time |
 | **Control-plane digest gate**: `web.image` must be `@sha256:`-pinned unless `security.allowTagImages` is set | The chart template | Anyone with push access to the registry replacing the web front in place |
 | **http(s)-only sources, byte caps, redirect caps** | `parse_pipeline`/`parse_campaign`, and the wrapper ([From image to transcription](page-flow.md#the-width-capped-get)) | SSRF and denial of service driven by campaign data |

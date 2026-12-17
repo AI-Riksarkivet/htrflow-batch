@@ -263,12 +263,29 @@ def test_what_the_converter_renders_is_admitted(live: Live):
     assert verdict == "admitted", out
 
 
-def test_a_pipeline_without_revisions_is_refused(live: Live):
+def test_a_pipeline_is_admitted_once_every_model_has_a_revision(live: Live):
     """The fixture pins no model revision and the profile requires one: the
-    cluster's Kyverno parses pipeline.yaml (`yaml.parse`) and names them."""
+    cluster's Kyverno parses pipeline.yaml (`yaml.parse`) and names the
+    models. With a revision where each loader reads it, the same ConfigMap
+    is admitted."""
     pipeline = live.rendered()[("ConfigMap", "htr-pipeline-demo-v1")]
     verdict, out = live.create(pipeline, user=live.apply_sa)
     assert verdict == "refused" and "not pinned to a revision" in out, out
+
+    doc = yaml.safe_load(pipeline["data"]["pipeline.yaml"])
+    revision = "0123456789abcdef0123456789abcdef01234567"
+    for step in doc["steps"]:
+        settings = step.get("settings", {}).get("model_settings")
+        if settings is None:
+            continue
+        if step["settings"].get("model", "").lower() == "yolo":
+            settings["revision"] = revision
+        else:
+            settings["model_kwargs"] = {"revision": revision}
+            settings["processor_kwargs"] = {"revision": revision}
+    pinned = {**pipeline, "data": {"pipeline.yaml": yaml.safe_dump(doc)}}
+    verdict, out = live.create(pinned, user=live.apply_sa)
+    assert verdict == "admitted", out
 
 
 def test_a_job_the_converter_would_not_render_is_refused(live: Live):
@@ -376,6 +393,25 @@ def test_a_debug_container_is_held_to_the_same_rules(live: Live):
     verdict, out = debug("busybox:latest")
     assert verdict == "refused" and "must be pinned by digest" in out, out
     verdict, out = debug(live.signed)
+    assert verdict == "admitted", out
+
+
+def test_a_deployment_is_not_matched_only_the_pod_it_makes(live: Live):
+    """The policies name jobs and pods and generate no rules for other
+    controllers: a bad image in a Deployment is refused when its ReplicaSet
+    creates the Pod, and the message is on that Pod's events
+    (docs/reference/chart.md says where to look)."""
+    template = {
+        "metadata": {"labels": {"app": "d"}},
+        "spec": live.pod("p", "busybox:latest")["spec"],
+    }
+    deployment = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": "d", "namespace": live.namespace},
+        "spec": {"selector": {"matchLabels": {"app": "d"}}, "template": template},
+    }
+    verdict, out = live.create(deployment)
     assert verdict == "admitted", out
 
 

@@ -99,10 +99,6 @@ The current queue, and the reasoning behind each setting, is in
 The trust model and the controls that exist are in
 [Security](../how-it-works/security.md).
 
-- **Kyverno policy kind.** The chart ships `kyverno.io` `ClusterPolicy`
-  objects. Current Kyverno deprecates that kind in favour of the CEL-based
-  `policies.kyverno.io` `ValidatingPolicy`, and warns on every apply.
-  Migrating is a self-contained change to the chart's policy templates.
 - **A sandboxed GPU runtime.** The GPU arrives through the NVIDIA container
   runtime, which is not a sandbox. A kernel-isolating runtime with GPU
   support is the next hardening step, and it is unproven on this workload.

@@ -2,7 +2,7 @@
 
 test_chart_render.py asserts on the *shape* of a rendered policy -- which
 kinds a rule matches, which field a condition reads. That cannot say whether
-the JMESPath inside actually refuses a given object, and every bypass the
+the expression inside actually refuses a given object, and every bypass the
 2026-09-17 audit found was a policy of the right shape that let the wrong
 object through. So these render the policies exactly as an install does and
 put a refused object and an admitted one through the Kyverno CLI, the same
@@ -13,7 +13,8 @@ identity asking, a values file sets `request.operation`, and a context file
 holds what a policy reads from the API server. For an UPDATE the CLI sends
 the object as its own `oldObject`, so a rule that compares a write with a
 DIFFERENT stored object cannot be put through it: those cases are in
-test_policy_admission_live.py, which asks a cluster.
+tests_live/test_policy_admission_live.py, which asks a cluster
+(`make policy-live`).
 """
 
 from __future__ import annotations
@@ -1271,7 +1272,7 @@ def test_the_apply_identity_may_write_a_converter_workload(
     tmp_path: Path, rbac_scope: Path
 ):
     """The owner lookup finds the converter's Job. Flipping `spec.active`
-    against a stored Workload is in test_policy_admission_live.py: the CLI
+    against a stored Workload is in tests_live (`make policy-live`): the CLI
     sends the object as its own `oldObject`."""
     verdict, out = admission(
         tmp_path,
