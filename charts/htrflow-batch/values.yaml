@@ -215,8 +215,8 @@ security:
   # weights are pickles; an unpinned repo is mutable). Same: enforced by
   # `policies` below.
   requireModelRevision: false
-  # Kyverno ClusterPolicies (B63 Task 22) that enforce the two values above
-  # plus digest pinning on everything the namespace admits — not only on
+  # Kyverno ValidatingPolicies (B63 Task 22) that enforce the two values
+  # above plus digest pinning on everything the namespace admits — not only on
   # what `htrflow-campaigns render` produced. Needs Kyverno installed
   # (`make install-kyverno` on the PoC); off by default because a policy
   # nothing reconciles is worse than no policy at all. The same policies run
@@ -241,7 +241,7 @@ security:
   # images are always pulled (imagePullPolicy Always) so a re-pushed tag
   # actually lands on the next rollout.
   allowTagImages: false
-  # Optional Kyverno ClusterPolicy (Kyverno must be installed) that refuses
+  # Optional Kyverno ImageValidatingPolicy (Kyverno must be installed) that refuses
   # any Pod in the release namespace whose image is not cosign keyless-signed
   # by the given identity. imageReferences defaults to "*", or to
   # allowedImageRepos while `policies.enabled` enforces that list: Kyverno
