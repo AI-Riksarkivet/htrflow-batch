@@ -1,10 +1,8 @@
 {{- if .Values.security.policies.enabled }}
 {{- /*
 The two scripts the converter's Job skeletons run (packages/converter
-/src/htrflow_converter/manifests), character for character. Compared as
-base64: the text holds `$(`, which Kyverno reads as a reference to another
-field, and quotes that JMESPath would need escaped. The chart and the
-converter must come from the same release: test_chart_agreement.py fails
+/src/htrflow_converter/manifests), character for character. The chart and
+the converter must come from the same release: test_chart_agreement.py fails
 when the two copies part, and test_policy_admission.py puts the converter's
 own renders through this policy.
 */}}
@@ -83,6 +81,7 @@ containerSecurity:
   capabilities: {drop: [ALL]}
 ` | fromYaml }}
 {{- $ns := .Release.Namespace }}
+{{- $applySA := printf "system:serviceaccount:%s:htrflow-campaigns" $ns }}
 {{- $imageRe := "" }}
 {{- with .Values.security.jobImageRepos }}
 {{- $repos := list }}
@@ -137,71 +136,67 @@ containerSecurity:
 # under values-prod.yaml), but Helm cannot label a namespace it did not
 # create, so it is enforced only where that target was run.
 #
-# `background: false`: the rules match on who is asking, which a background
-# scan does not know.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+# No background scan: the policy matches on who is asking, which a scan does
+# not know.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
 metadata:
   name: htrflow-batch-job-shape-{{ $ns }}
-  annotations:
-    pod-policies.kyverno.io/autogen-controllers: none
   labels: {{- include "htrflow-batch.labels" . | nindent 4 }}
 spec:
-  validationFailureAction: Enforce
+  validationActions: [Deny]
   failurePolicy: Fail
-  background: false
-  rules:
-    - name: job-identity
-      {{- include "htrflow-batch.jobShapeMatch" . | nindent 6 }}
-      preconditions:
-        any:
-          - key: {{ `'{{ request.object.metadata.labels."htrflow.riksarkivet.se/managed-by" || '''' }}'` }}
-            operator: Equals
-            value: converter
-          - key: {{ `"{{ request.object.spec.template.metadata.labels.app || '' }}"` }}
-            operator: AnyIn
-            value: [htrflow-batch, htrflow-warmup]
-          - key: {{ `"{{ request.userInfo.username }}"` }}
-            operator: Equals
-            value: system:serviceaccount:{{ $ns }}:htrflow-campaigns
-      context:
-        {{- include "htrflow-batch.jobShapeContext" . | nindent 8 }}
-        - name: extraLabels
-          variable:
-            jmesPath: >-
-              keys(labels)[?!contains(['app', 'batch.kubernetes.io/controller-uid',
-              'batch.kubernetes.io/job-name', 'controller-uid', 'job-name'], @)
-              && !starts_with(@, 'kueue.x-k8s.io/')]
-            default: []
-        - name: bad
-          variable:
-            jmesPath: >-
-              [!contains(['htrflow-batch', 'htrflow-warmup'], role)
-              && join('', ['pod label app is "', role, '", not htrflow-batch or htrflow-warmup']),
-              !contains(['', 'default'], pod.serviceAccountName || '')
-              && join('', ['serviceAccountName is ', pod.serviceAccountName, ', not the default']),
-              !contains(['', 'default'], pod.serviceAccount || '')
-              && join('', ['serviceAccount is ', pod.serviceAccount, ', not the default']),
-              pod.automountServiceAccountToken != `false`
-              && 'automountServiceAccountToken is not false',
-              length(extraLabels) > `0`
-              && join('', ['pod labels beyond app: ', join(', ', extraLabels)]),
-              role == 'htrflow-warmup' && !starts_with(request.object.metadata.name, 'htr-warmup-')
-              && join('', ['a warm-up Job is named htr-warmup-<pipeline>, not ', request.object.metadata.name]),
-              length((pod.tolerations || `[]`)[?operator == 'Exists' && !key]) > `0`
-              && 'a toleration with operator Exists and no key tolerates every taint'][?@]
-            default: []
-      validate:
-        message: >-
-          not a Job the converter renders: {{ `{{ join('; ', bad) }}` }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(bad) }}"` }}
-                operator: GreaterThan
-                value: 0
-    {{- include "htrflow-batch.jobShapeRule" (dict
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    {{- include "htrflow-batch.policyNamespace" . | nindent 4 }}
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  matchConditions:
+    # every Job created in the namespace, and the apply identity's updates too
+    - name: created-or-updated-by-the-apply-identity
+      expression: >-
+        request.operation == 'CREATE'
+        || {{ include "htrflow-batch.policyUser" . }} == {{ $applySA | toJson }}
+    # Held to it: a Job that claims to be the converter's, or claims one of
+    # its two network roles, and everything the apply identity writes.
+    - name: the-converters-or-claims-to-be
+      expression: >-
+        object.metadata.?labels[?'htrflow.riksarkivet.se/managed-by'].orValue('') == 'converter'
+        || object.spec.template.?metadata.?labels[?'app'].orValue('') in ['htrflow-batch', 'htrflow-warmup']
+        || {{ include "htrflow-batch.policyUser" . }} == {{ $applySA | toJson }}
+  variables:
+    {{- include "htrflow-batch.jobShapeVariables" . | nindent 4 }}
+    - name: extraLabels
+      expression: >-
+        variables.labels.map(k, k).filter(k, !(k in ['app', 'batch.kubernetes.io/controller-uid',
+        'batch.kubernetes.io/job-name', 'controller-uid', 'job-name'])
+        && !k.startsWith('kueue.x-k8s.io/'))
+    - name: identityBad
+      expression: >-
+        (!(variables.role in ['htrflow-batch', 'htrflow-warmup'])
+        ? ['pod label app is "' + variables.role + '", not htrflow-batch or htrflow-warmup'] : [])
+        + (!(variables.pod.?serviceAccountName.orValue('') in ['', 'default'])
+        ? ['serviceAccountName is ' + variables.pod.serviceAccountName + ', not the default'] : [])
+        + (!(variables.pod.?serviceAccount.orValue('') in ['', 'default'])
+        ? ['serviceAccount is ' + variables.pod.serviceAccount + ', not the default'] : [])
+        + (variables.pod.?automountServiceAccountToken.orValue(true) != false
+        ? ['automountServiceAccountToken is not false'] : [])
+        + (size(variables.extraLabels) > 0
+        ? ['pod labels beyond app: ' + variables.extraLabels.join(', ')] : [])
+        + (variables.role == 'htrflow-warmup' && !object.metadata.name.startsWith('htr-warmup-')
+        ? ['a warm-up Job is named htr-warmup-<pipeline>, not ' + object.metadata.name] : [])
+        + (variables.pod.?tolerations.orValue([]).exists(t, t.?operator.orValue('') == 'Exists' && t.?key.orValue('') == '')
+        ? ['a toleration with operator Exists and no key tolerates every taint'] : [])
+    {{- include "htrflow-batch.jobShapeRole" (dict
           "root" .
+          "name" "batch"
           "role" "htrflow-batch"
           "secrets" (list .Values.s3.existingSecret)
           "configMaps" (list "campaign-" "htr-pipeline-")
@@ -211,8 +206,9 @@ spec:
           "shape" $spec.batch
           "spec" $spec
           "imageRe" $imageRe) | nindent 4 }}
-    {{- include "htrflow-batch.jobShapeRule" (dict
+    {{- include "htrflow-batch.jobShapeRole" (dict
           "root" .
+          "name" "warmup"
           "role" "htrflow-warmup"
           "secrets" (compact (list .Values.hfToken.existingSecret))
           "configMaps" (list "htr-pipeline-")
@@ -222,49 +218,64 @@ spec:
           "shape" $spec.warmup
           "spec" $spec
           "imageRe" $imageRe) | nindent 4 }}
-    # What a campaign or pipeline ConfigMap may hold (audit 0923 I-1). A
-    # campaign or warm-up Job mounts these whole, so a key beside the one
-    # the converter writes is a file in the pod -- an executable, or a
-    # sitecustomize.py Python imports first -- and a binaryData key is one
-    # no rule reads. Held by name, whoever writes them: a `campaign-*`
-    # ConfigMap carries volumes.txt, an `htr-pipeline-*` one pipeline.yaml,
-    # and nothing else. The read API's `campaign-<name>-status` records are
-    # not mounted by any Job (the rules above refuse it) and are not held
-    # here; no campaign name ends in `-status` (the converter refuses one).
+  validations:
+    - expression: size(variables.identityBad) == 0
+      messageExpression: >-
+        'not a Job the converter renders: ' + variables.identityBad.join('; ')
+    - expression: variables.role != 'htrflow-batch' || size(variables.batchBad) == 0
+      messageExpression: >-
+        'not a batch Job as the converter renders it: ' + variables.batchBad.join('; ')
+    - expression: variables.role != 'htrflow-warmup' || size(variables.warmupBad) == 0
+      messageExpression: >-
+        'not a warmup Job as the converter renders it: ' + variables.warmupBad.join('; ')
+---
+# What a campaign or pipeline ConfigMap may hold (audit 0923 I-1). A
+# campaign or warm-up Job mounts these whole, so a key beside the one the
+# converter writes is a file in the pod -- an executable, or a
+# sitecustomize.py Python imports first -- and a binaryData key is one no
+# rule reads. Held by name, whoever writes them: a `campaign-*` ConfigMap
+# carries volumes.txt, an `htr-pipeline-*` one pipeline.yaml, and nothing
+# else. The read API's `campaign-<name>-status` records are not mounted by
+# any Job (the job-shape policy refuses it) and are not held here; no
+# campaign name ends in `-status` (the converter refuses one).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: htrflow-batch-configmap-keys-{{ $ns }}
+  labels: {{- include "htrflow-batch.labels" . | nindent 4 }}
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    {{- include "htrflow-batch.policyNamespace" . | nindent 4 }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: a-campaign-or-pipeline-configmap
+      expression: >-
+        (object.metadata.name.startsWith('campaign-') && !object.metadata.name.endsWith('-status'))
+        || object.metadata.name.startsWith('htr-pipeline-')
+  variables:
+    - name: dataKeys
+      expression: object.?data.orValue({}).map(k, k)
+    - name: binaryKeys
+      expression: object.?binaryData.orValue({}).map(k, k)
+  validations:
     {{- range list (list "campaign" "campaign-" "volumes.txt" "-status") (list "pipeline" "htr-pipeline-" "pipeline.yaml" "") }}
-    - name: {{ index . 0 }}-configmap-keys
-      match:
-        any:
-          - resources:
-              kinds: [ConfigMap]
-              namespaces: [{{ $ns | quote }}]
-              operations: [CREATE, UPDATE]
-      preconditions:
-        all:
-          - key: {{ printf "\"{{ starts_with(request.object.metadata.name, '%s') }}\"" (index . 1) }}
-            operator: Equals
-            value: true
-          {{- with index . 3 }}
-          - key: {{ printf "\"{{ ends_with(request.object.metadata.name, '%s') }}\"" . }}
-            operator: Equals
-            value: false
-          {{- end }}
-      context:
-        - name: strayKeys
-          variable:
-            jmesPath: >-
-              [keys(request.object.data || `{}`)[?@ != '{{ index . 2 }}'],
-              keys(request.object.binaryData || `{}`)][]
-            default: []
-      validate:
-        message: >-
-          a {{ index . 0 }} ConfigMap holds only the keys the converter
-          writes ({{ index . 2 }}), not {{ `{{ join(', ', strayKeys) }}` }}
-        deny:
-          conditions:
-            all:
-              - key: {{ `"{{ length(strayKeys) }}"` }}
-                operator: GreaterThan
-                value: 0
+    - expression: >-
+        !(object.metadata.name.startsWith({{ index . 1 | toJson }})
+        {{- with index . 3 }} && !object.metadata.name.endsWith({{ . | toJson }}){{ end }})
+        || size(variables.dataKeys.filter(k, k != {{ index . 2 | toJson }}) + variables.binaryKeys) == 0
+      messageExpression: >-
+        {{ printf "a %s ConfigMap holds only the keys the converter writes (%s), not " (index . 0) (index . 2) | toJson }}
+        + (variables.dataKeys.filter(k, k != {{ index . 2 | toJson }}) + variables.binaryKeys).join(', ')
     {{- end }}
 {{- end }}
