@@ -60,7 +60,11 @@ ephemeral containers — they match the
 the added container is checked even though the Pod it joins was admitted
 before — and image volumes
 (`volumes[].image.reference`), which the kubelet pulls like a container
-image and which can carry model weights.
+image and which can carry model weights. They judge a write that brings an
+image: a create, or an update whose images are not the stored object's. An
+update that changes no image (the Job controller taking the finalizer off a
+finished pod) is not theirs, so a pod admitted under an earlier allow-list
+can still end.
 The revision rule applies to every ConfigMap with a `pipeline.yaml` key.
 
 RBAC grants a verb over a resource *type*, not one object, so two grants are

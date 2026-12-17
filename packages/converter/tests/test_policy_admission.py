@@ -544,6 +544,25 @@ def test_a_debug_container_is_held_to_the_image_rules(
     assert verdict == "admitted", out
 
 
+@pytest.mark.parametrize(
+    "template", ["images-allowed", "images-pinned", "verify-images"]
+)
+def test_a_write_that_brings_no_image_is_not_judged(tmp_path: Path, template: str):
+    """A pod is updated all its life for reasons that are not its images:
+    the Job controller takes its finalizer off when it finishes. Judging
+    those writes would hold a pod admitted under an earlier allow-list in
+    Terminating, and ask the registry for its signature again each time. So
+    the image policies take a create, and an update whose images are not the
+    stored object's. The CLI's UPDATE is exactly the other kind -- the
+    object as its own `oldObject` -- which is all it can show; an update
+    that changes an image is in tests_live (`make policy-live`)."""
+    policy = render_policy(tmp_path, template)
+    unpinned = pod(None)
+    unpinned["spec"]["containers"][0]["image"] = f"{FOREIGN.split('@')[0]}:latest"
+    verdict, out = admission(tmp_path, policy, unpinned, operation="UPDATE")
+    assert verdict == "not matched", out
+
+
 # --- 3065: verification scoped to a list nothing enforces -----------------
 
 

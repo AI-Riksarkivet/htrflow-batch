@@ -51,6 +51,7 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [pods, pods/ephemeralcontainers]
+  {{- include "htrflow-batch.policyImagesChanged" . | nindent 2 }}
   matchImageReferences:
     {{- range $refs }}
     - glob: {{ . | quote }}

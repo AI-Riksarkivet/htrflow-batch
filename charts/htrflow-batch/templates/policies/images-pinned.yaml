@@ -36,6 +36,7 @@ spec:
     background:
       enabled: false
   {{- include "htrflow-batch.policyImagesMatch" . | nindent 2 }}
+  {{- include "htrflow-batch.policyImagesChanged" . | nindent 2 }}
   variables:
     {{- include "htrflow-batch.policyImagesVariables" . | nindent 4 }}
     - name: unpinned

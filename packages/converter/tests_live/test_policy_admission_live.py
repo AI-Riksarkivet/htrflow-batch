@@ -10,6 +10,8 @@ cannot ask four things, and this file asks a cluster instead:
   the object as its own `oldObject`, so "relabel a foreign object" and
   "change a Workload" are not requests it can make;
 * a subresource request (`kubectl debug` writes `pods/ephemeralcontainers`);
+* an update that changes an image, and one that does not, on a pod that was
+  there before the policies;
 * a signature read from the registry by the admission controller itself.
 
 `make policy-live` runs it. It is not under `tests/`, so the default suite
@@ -20,7 +22,8 @@ ServiceAccounts), Kyverno and Kueue on the cluster, and for the signature
 cases a route from Kyverno to Docker Hub and Sigstore. It makes a namespace
 of its own with the production profile's policies for it, and removes both.
 What it creates there is what the cases need to exist: two suspended Jobs
-(Kueue gives each a Workload), a ConfigMap and a pod no node will take.
+(Kueue gives each a Workload), a ConfigMap and two pods no node will take,
+one of them from before the policies.
 Every request a case is about is a server-side dry run.
 """
 
@@ -47,6 +50,8 @@ DIGEST = "sha256:" + "a" * 64
 #: In the production profile's allow-list; a Job is not asked for a
 #: signature (its pods are), so the digest need not exist.
 WRAPPER = f"docker.io/riksarkivet/htrflow-batch@{DIGEST}"
+#: A pod with this selector is stored and never scheduled: nothing is pulled.
+NO_NODE = {"policy-live/no-node": "true"}
 
 
 def run(*cmd: str, stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -168,6 +173,9 @@ def _prepare(cluster: Live) -> None:
     names = [d["metadata"]["name"] for d in yaml.safe_load_all(cluster.policies) if d]
     kinds = [d["kind"] for d in yaml.safe_load_all(cluster.policies) if d]
     assert sorted(set(kinds)) == ["ImageValidatingPolicy", "ValidatingPolicy"]
+    # Before the policies: a pod they would refuse today.
+    earlier = cluster.pod("earlier", "busybox:latest", nodeSelector=NO_NODE)
+    must("kubectl", "apply", "-f", "-", stdin=yaml.safe_dump(earlier))
     must("kubectl", "apply", "-f", "-", stdin=cluster.policies)
 
     def ready() -> bool:
@@ -220,9 +228,7 @@ def _prepare(cluster: Live) -> None:
         if k.startswith("kueue.x-k8s.io/")
     }
     foreign["spec"]["template"]["metadata"]["labels"] = {"app": "foreign"}
-    parked = cluster.pod(
-        "parked", cluster.signed, nodeSelector={"policy-live/no-node": "true"}
-    )
+    parked = cluster.pod("parked", cluster.signed, nodeSelector=NO_NODE)
     settings = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
@@ -370,9 +376,10 @@ def test_the_read_api_writes_its_status_configmaps_and_no_other(live: Live):
 
 
 def test_an_image_is_pinned_and_from_the_allow_list(live: Live):
+    """Each policy has a webhook of its own, and the API server reports the
+    first refusal: an image wrong in two ways names one of them."""
     verdict, out = live.create(live.pod("p", "busybox:latest"))
-    assert verdict == "refused", out
-    assert "must be pinned by digest" in out and "allowed repository" in out, out
+    assert verdict == "refused" and "htrflow-batch-images-" in out, out
     verdict, out = live.create(live.pod("p", f"docker.io/library/busybox@{DIGEST}"))
     assert verdict == "refused" and "allowed repository" in out, out
 
@@ -391,7 +398,7 @@ def test_a_debug_container_is_held_to_the_same_rules(live: Live):
         )  # fmt: skip
 
     verdict, out = debug("busybox:latest")
-    assert verdict == "refused" and "must be pinned by digest" in out, out
+    assert verdict == "refused" and "busybox:latest" in out, out
     verdict, out = debug(live.signed)
     assert verdict == "admitted", out
 
@@ -412,6 +419,28 @@ def test_a_deployment_is_not_matched_only_the_pod_it_makes(live: Live):
         "spec": {"selector": {"matchLabels": {"app": "d"}}, "template": template},
     }
     verdict, out = live.create(deployment)
+    assert verdict == "admitted", out
+
+
+def test_a_pod_from_before_the_policies_is_judged_when_its_image_changes(
+    live: Live,
+):
+    """A write that brings no image is not the image policies' business:
+    the Job controller takes the finalizer off a finished pod with an
+    update, and a pod admitted under an earlier allow-list has to be able
+    to end. Changing the image is a write that brings one."""
+    verdict, out = live.ask("label", "pod", "earlier", "seen=yes")
+    assert verdict == "admitted", out
+
+    def image(reference: str):
+        patch = {"spec": {"containers": [{"name": "main", "image": reference}]}}
+        return live.ask(
+            "patch", "pod", "earlier", "--type=strategic", "-p", json.dumps(patch)
+        )
+
+    verdict, out = image("busybox:stable")
+    assert verdict == "refused" and "busybox:stable" in out, out
+    verdict, out = image(live.signed)
     assert verdict == "admitted", out
 
 

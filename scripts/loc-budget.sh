@@ -1842,9 +1842,10 @@ check frontend  "$(count frontend/src -name '*.ts' -o -name '*.svelte')" 7102
 # value; results.yaml -1, a duplicate digest check.
 # 2215 -> 2221 (Solr search): web.yaml +6, HTRFLOW_SOLR_URL only when
 # web.solrUrl is set, so search stays off by default.
-# 2221 -> 2069 (B69): the policies as ValidatingPolicy and
+# 2221 -> 2091 (B69): the policies as ValidatingPolicy and
 # ImageValidatingPolicy. One CEL expression per finding replaces a context
 # entry, a deny condition and a message per rule, and the three image
-# policies share their match and their list of images (_policies.tpl).
-check chart     "$(count charts/htrflow-batch/templates -name '*.yaml' -o -name '*.tpl')" 2069
+# policies share their match, their list of images and the condition that
+# only a write bringing an image is judged (_policies.tpl).
+check chart     "$(count charts/htrflow-batch/templates -name '*.yaml' -o -name '*.tpl')" 2091
 exit $fail

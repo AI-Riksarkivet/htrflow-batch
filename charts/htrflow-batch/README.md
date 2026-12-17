@@ -120,6 +120,11 @@ Changed:
 - A policy is limited to the release namespace by a `namespaceSelector` on
   `kubernetes.io/metadata.name`, and to the identity it holds by a
   `matchCondition` on the requesting user.
+- The three image policies judge a write that brings an image: a create,
+  or an update whose images are not the stored object's. An update that
+  changes no image, such as the finalizer coming off a finished pod, is
+  not judged, so it cannot be held by a pod admitted before the policies
+  and does not ask the registry for a signature again.
 - The signature policy's webhook is given 30 seconds: reading a signature
   and its transparency-log entry takes several.
 
