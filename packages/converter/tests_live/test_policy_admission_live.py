@@ -222,11 +222,10 @@ def _prepare(cluster: Live) -> None:
     ours["spec"] = {**ours["spec"], "suspend": True}
     foreign = json.loads(json.dumps(ours))
     foreign["metadata"]["name"] = "foreign"
-    foreign["metadata"]["labels"] = {
-        k: v
-        for k, v in ours["metadata"]["labels"].items()
-        if k.startswith("kueue.x-k8s.io/")
-    }
+    # Kueue's queue label and nothing of the converter's: Kueue still makes
+    # a Workload for it.
+    queue = "kueue.x-k8s.io/queue-name"
+    foreign["metadata"]["labels"] = {queue: ours["metadata"]["labels"][queue]}
     foreign["spec"]["template"]["metadata"]["labels"] = {"app": "foreign"}
     parked = cluster.pod("parked", cluster.signed, nodeSelector=NO_NODE)
     settings = {
