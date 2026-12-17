@@ -77,6 +77,7 @@ def admission(
     user: str | None = None,
     operation: str = "CREATE",
     cluster: list[dict] | None = None,
+    lookup: bool = False,
 ) -> tuple[str, str]:
     """("refused" | "admitted" | "not matched", CLI output) for one request.
 
@@ -85,10 +86,17 @@ def admission(
 
     ``cluster`` is what a policy's `resource.List` finds on the API server:
     the CLI answers it from a context file.
+
+    ``lookup`` is for the signature policy, which asks a registry: an image
+    that is not there is an error from the lookup, and under the policy's
+    `failurePolicy: Fail` an error is a refusal. `--explain` prints the
+    images it checked.
     """
     res = tmp_path / "resource.yaml"
     res.write_text(yaml.safe_dump(resource), encoding="utf-8")
     cmd = ["kyverno", "apply", str(policy), "--resource", str(res), "--remove-color"]
+    if lookup:
+        cmd.append("--explain")
     values = tmp_path / "values.yaml"
     values.write_text(
         yaml.safe_dump(
@@ -135,6 +143,10 @@ def admission(
     counts = _COUNTS.search(out)
     assert counts, out
     passed, failed, _, errored, _ = map(int, counts.groups())
+    if lookup and errored:
+        assert "failurePolicy: Fail" in policy.read_text(encoding="utf-8")
+        assert "failed to get imagedata" in out, out
+        return "refused", out
     assert errored == 0, out
     if failed:
         assert result.returncode != 0, out
@@ -493,10 +505,10 @@ def test_signature_verification_reaches_an_image_volume(tmp_path: Path):
     unverified_volume["spec"]["containers"][0]["image"] = (
         f"docker.io/library/x@{DIGEST}"
     )
-    verdict, out = admission(tmp_path, policy, unverified_volume)
+    verdict, out = admission(tmp_path, policy, unverified_volume, lookup=True)
     assert verdict == "refused", out
     assert f"{ALLOWED}/weights" in out
-    verdict, out = admission(tmp_path, policy, pod(None))
+    verdict, out = admission(tmp_path, policy, pod(None), lookup=True)
     assert verdict == "refused", out
     assert OURS in out
 
@@ -548,7 +560,7 @@ def test_verification_alone_reaches_every_image(tmp_path: Path):
     )
     foreign = pod(None)
     foreign["spec"]["containers"][0]["image"] = FOREIGN
-    verdict, out = admission(tmp_path, policy, foreign)
+    verdict, out = admission(tmp_path, policy, foreign, lookup=True)
     assert verdict == "refused", out
     assert FOREIGN in out
 

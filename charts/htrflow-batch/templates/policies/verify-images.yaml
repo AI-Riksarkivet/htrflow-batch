@@ -6,64 +6,79 @@
 {{- if not $refs }}{{ $refs = list "*" }}{{ end }}
 # Supply-chain gate (audit X4/S7): Kyverno refuses any Pod in the release
 # namespace whose image is not cosign keyless-signed by the given identity.
-# Requires Kyverno ≥ 1.10 with the Pod webhook enabled; cluster-scoped
-# object, so a second release in another namespace needs its own name —
-# hence the namespace suffix.
+# An ImageValidatingPolicy (policies.kyverno.io); cluster-scoped object, so a
+# second release in another namespace needs its own name — hence the
+# namespace suffix. `pods/ephemeralcontainers` is matched by name: Pod alone
+# misses the subresource `kubectl debug` goes through.
 #
-# Kyverno skips an image outside `imageReferences`, so narrowing them to
+# Kyverno hands the validation the images of a Pod's three container lists,
+# but not its image volumes (2026-09-17 audit, 3061): `images` adds those as
+# a list of their own, beside the built-in ones.
+#
+# What the release writes (audit 0923 D-1): cosign 3 signs into a Sigstore
+# bundle, attached to the image as an OCI referrer, and writes no
+# `sha256-<digest>.sig` tag. The bundle carries its own transparency-log
+# entry; `ctlog.url` is where Kyverno checks it. `dagger call
+# verify-published` runs this policy against the published digests.
+#
+# Digest pinning is the chart's job (images-pinned): `mutateDigest: false`
+# keeps the webhook from rewriting pod specs on the way in.
+#
+# Kyverno leaves an image outside `matchImageReferences` out of the lists
+# the validation reads, so narrowing them to
 # `allowedImageRepos` is only safe while images-allowed refuses everything
 # else -- which it does only when `policies.enabled` renders it (2026-09-17
 # audit, 3065). Otherwise the default is every image.
-apiVersion: kyverno.io/v1
-kind: ClusterPolicy
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
 metadata:
   name: htrflow-batch-verify-images-{{ .Release.Namespace }}
   labels: {{- include "htrflow-batch.labels" . | nindent 4 }}
 spec:
-  validationFailureAction: Enforce
-  background: false
-  webhookTimeoutSeconds: 30
+  validationActions: [Deny]
   failurePolicy: Fail
-  rules:
-    - name: verify-cosign-keyless
-      match:
-        any:
-          - resources:
-              # Pod alone misses the subresource `kubectl debug` goes through
-              kinds: [Pod, Pod/ephemeralcontainers]
-              namespaces: [{{ .Release.Namespace | quote }}]
-      # Kyverno extracts a Pod's container images by itself, but not its
-      # image volumes (2026-09-17 audit, 3061) -- and naming ANY extractor
-      # for a kind replaces the built-in list for it, so the three container
-      # lists are spelt out beside the volume path rather than lost.
-      imageExtractors:
-        Pod:
-          - { name: containers, path: /spec/containers/*, value: image, key: name }
-          - { name: initContainers, path: /spec/initContainers/*, value: image, key: name }
-          - { name: ephemeralContainers, path: /spec/ephemeralContainers/*, value: image, key: name }
-          - { name: imageVolumes, path: /spec/volumes/*/image, value: reference }
-      verifyImages:
-        - imageReferences: {{ toJson $refs }}
-          # What the release writes (audit 0923 D-1): cosign 3 signs into a
-          # Sigstore bundle, attached to the image as an OCI referrer, and
-          # writes no `sha256-<digest>.sig` tag -- the only place Kyverno's
-          # default type (`Cosign`) looks. Under that default no published
-          # image had a signature and every pod was refused. The bundle
-          # carries its own transparency-log entry; `rekor.url` below is
-          # where Kyverno checks it. `dagger call verify-published` runs
-          # this rule against the published digests.
-          type: SigstoreBundle
-          # Digest pinning is the chart's job (requireDigest); do not let the
-          # webhook rewrite pod specs on the way in.
-          mutateDigest: false
-          verifyDigest: true
-          required: true
-          attestors:
-            - count: 1
-              entries:
-                - keyless:
-                    issuer: {{ .Values.security.verifyImages.issuer | quote }}
-                    subject: {{ .Values.security.verifyImages.subject | quote }}
-                    rekor:
-                      url: {{ .Values.security.verifyImages.rekorUrl | quote }}
+  webhookConfiguration:
+    timeoutSeconds: 30
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    {{- include "htrflow-batch.policyNamespace" . | nindent 4 }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  matchImageReferences:
+    {{- range $refs }}
+    - glob: {{ . | quote }}
+    {{- end }}
+  validationConfigurations:
+    mutateDigest: false
+    verifyDigest: true
+    required: true
+  images:
+    - name: imageVolumes
+      expression: >-
+        object.spec.?volumes.orValue([]).filter(v, has(v.image) && has(v.image.reference)).map(v, v.image.reference)
+  attestors:
+    - name: release
+      cosign:
+        keyless:
+          identities:
+            - issuer: {{ .Values.security.verifyImages.issuer | quote }}
+              subject: {{ .Values.security.verifyImages.subject | quote }}
+        ctlog:
+          url: {{ .Values.security.verifyImages.rekorUrl | quote }}
+  variables:
+    - name: unsigned
+      expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers + images.imageVolumes)
+        .filter(i, verifyImageSignatures(i, [attestors.release]) == 0)
+  validations:
+    - expression: size(variables.unsigned) == 0
+      messageExpression: >-
+        'image not signed by the release identity: ' + variables.unsigned.join(', ')
 {{- end }}
