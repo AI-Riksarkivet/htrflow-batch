@@ -18,7 +18,9 @@ different types (CEL's own literals may not): each is wrapped in dyn(). */}}
 {{- end -}}
 {{- end }}
 
-{{/* Who is asking, as a CEL expression. */}}
+{{/* Who is asking, as a CEL expression. A request on a cluster always says;
+the Kyverno CLI run without --userinfo does not, and then nobody is asking:
+an identity policy does not match, where reading the field would be an error. */}}
 {{- define "htrflow-batch.policyUser" -}}
 request.userInfo.?username.orValue('')
 {{- end }}

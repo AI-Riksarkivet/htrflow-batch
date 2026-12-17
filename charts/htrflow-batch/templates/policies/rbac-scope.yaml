@@ -50,7 +50,7 @@ spec:
         resources: [configmaps]
   matchConditions:
     - name: asked-by-the-read-api
-      expression: request.userInfo.username == {{ printf "system:serviceaccount:%s:htrflow-web" $ns | toJson }}
+      expression: {{ include "htrflow-batch.policyUser" . }} == {{ printf "system:serviceaccount:%s:htrflow-web" $ns | toJson }}
   validations:
     - expression: >-
         object.metadata.name.matches('^campaign-[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?-status$')
@@ -119,7 +119,7 @@ spec:
         resources: [workloads]
   matchConditions:
     - name: asked-by-the-apply-identity
-      expression: request.userInfo.username == {{ printf "system:serviceaccount:%s:htrflow-campaigns" $ns | toJson }}
+      expression: {{ include "htrflow-batch.policyUser" . }} == {{ printf "system:serviceaccount:%s:htrflow-campaigns" $ns | toJson }}
   variables:
     - name: workload
       expression: request.kind.kind == 'Workload'

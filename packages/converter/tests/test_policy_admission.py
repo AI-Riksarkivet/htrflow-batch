@@ -174,6 +174,15 @@ CONVERTER = {"htrflow.riksarkivet.se/managed-by": "converter"}
 # --- the harness itself: the rule that was already right stays right -------
 
 
+def test_a_request_from_nobody_is_not_an_identity_s(tmp_path: Path):
+    """The Kyverno CLI run without `--userinfo` sends no user. An identity
+    policy that read the name anyway was an evaluation error on every
+    ConfigMap -- neither verdict, in a run that checks a whole `rendered/`."""
+    policy = render_policy(tmp_path, "rbac-scope", "apply.rbac.enabled=true")
+    verdict, out = admission(tmp_path, policy, configmap("team-settings"))
+    assert verdict == "not matched", out
+
+
 def test_the_apply_identity_still_may_not_delete_a_foreign_object(tmp_path: Path):
     policy = render_policy(tmp_path, "rbac-scope", "apply.rbac.enabled=true")
     foreign = configmap("team-settings")
