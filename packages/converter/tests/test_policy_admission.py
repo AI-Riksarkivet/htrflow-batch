@@ -582,7 +582,6 @@ def test_the_apply_identity_cannot_write_an_unlabelled_object(
         tmp_path, rbac_scope, configmap("team-settings"), user=APPLY_SA
     )
     assert verdict == "refused", out
-    ours = configmap("campaign-kyrk", CONVERTER)
     verdict, out = admission(
         tmp_path,
         rbac_scope,

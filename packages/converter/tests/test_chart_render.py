@@ -141,8 +141,22 @@ def named(rendered: list[dict], kind: str, name: str) -> dict:
     return found[0]
 
 
-def rule(policy: dict, name: str) -> dict:
-    return next(r for r in policy["spec"]["rules"] if r["name"] == name)
+#: The kinds the chart writes its admission rules in (policies.kyverno.io).
+POLICY_KINDS = ("ValidatingPolicy", "ImageValidatingPolicy")
+
+
+def policies(rendered: list[dict]) -> list[dict]:
+    return [o for o in rendered if o.get("kind") in POLICY_KINDS]
+
+
+def expressions(policy: dict) -> str:
+    """Every CEL expression of a policy, as one text."""
+    spec = policy["spec"]
+    parts = [c["expression"] for c in spec.get("matchConditions", [])]
+    parts += [v["expression"] for v in spec.get("variables", [])]
+    for v in spec["validations"]:
+        parts += [v["expression"], v.get("messageExpression", "")]
+    return "\n".join(parts)
 
 
 @pytest.fixture(scope="module")
@@ -173,18 +187,23 @@ def test_the_read_api_may_only_write_its_own_status_configmaps(full: list[dict])
     And a policy that refuses a legal name is an outage, not a control, so
     the pattern mirrors the campaign-name rule (a DNS-1123 label).
     """
-    policy = named(full, "ClusterPolicy", f"htrflow-batch-rbac-scope-{NAMESPACE}")
-    assert policy["spec"]["background"] is False
-    assert policy["spec"]["failurePolicy"] == "Fail"
-    web = rule(policy, "web-writes-status-only")
-    assert _status_name_pattern(web) == (
+    for identity in ("web", "apply"):
+        policy = named(
+            full, "ValidatingPolicy", f"htrflow-batch-rbac-scope-{identity}-{NAMESPACE}"
+        )
+        assert policy["spec"]["evaluation"]["background"]["enabled"] is False
+        assert policy["spec"]["failurePolicy"] == "Fail"
+    assert _status_name_pattern(full) == (
         f"^campaign-{_DNS_LABEL_RE.pattern[:-2]}-status$"
     )
 
 
-def _status_name_pattern(rule_body: dict) -> str:
-    key = rule_body["validate"]["deny"]["conditions"]["all"][0]["key"]
-    return re.search(r"regex_match\('([^']+)'", key).group(1)
+def _status_name_pattern(rendered: list[dict]) -> str:
+    web = named(
+        rendered, "ValidatingPolicy", f"htrflow-batch-rbac-scope-web-{NAMESPACE}"
+    )
+    (validation,) = web["spec"]["validations"]
+    return re.search(r"matches\('([^']+)'\)", validation["expression"]).group(1)
 
 
 @pytest.mark.parametrize(
@@ -202,15 +221,14 @@ def test_every_campaign_name_the_converter_accepts_may_have_a_status(
     """
     manifest = "https://example.org/manifest"
     Campaign(name=campaign, pipeline="p", volumes=[{"id": "R1", "manifest": manifest}])
-    policy = named(full, "ClusterPolicy", f"htrflow-batch-rbac-scope-{NAMESPACE}")
-    pattern = _status_name_pattern(rule(policy, "web-writes-status-only"))
-    assert re.match(pattern, f"campaign-{campaign}-status")
+    assert re.match(_status_name_pattern(full), f"campaign-{campaign}-status")
 
 
 def test_the_rbac_scope_policy_follows_the_policies_switch(default: list[dict]):
-    """Every ClusterPolicy this chart ships is behind
-    `security.policies.enabled`, because a policy nothing reconciles is
-    worse than none at all."""
+    """Every policy this chart ships is behind `security.policies.enabled`,
+    because a policy nothing reconciles is worse than none at all. And none
+    is of the kyverno.io kind Kyverno 1.20 refuses."""
+    assert policies(default) == []
     assert objects(default, "ClusterPolicy") == []
 
 
@@ -715,19 +733,17 @@ def test_the_apply_identity_may_only_delete_what_the_converter_rendered(
 ):
     """`--prune` is a delete, so the Role grants one -- over every Job and
     ConfigMap in the namespace. The rule that holds it to converter-labelled
-    objects must read `request.oldObject`: a DELETE admission review carries
-    the object there, and `request.object` is null, so a rule reading it
-    would compare against nothing and admit every delete.
-
-    This is the only test of that choice. The Kyverno CLI cannot tell the
-    two apart -- it fills both from the resource it is given -- so the
-    admission test of the delete rule passes whichever one the rule reads.
-    The rest of the rule is proven through admission there."""
-    policy = named(full, "ClusterPolicy", f"htrflow-batch-rbac-scope-{NAMESPACE}")
-    prune = rule(policy, "apply-deletes-only-what-it-rendered")
-    condition = prune["validate"]["deny"]["conditions"]["all"][0]
-    assert "request.oldObject.metadata.labels" in condition["key"]
-    assert "request.object." not in condition["key"]
+    objects must read `oldObject`: a DELETE admission review carries the
+    object there, and `object` is null, so a rule reading it would compare
+    against nothing. What it refuses is proven through admission
+    (test_policy_admission.py); the choice of object is held here too."""
+    policy = named(
+        full, "ValidatingPolicy", f"htrflow-batch-rbac-scope-apply-{NAMESPACE}"
+    )
+    prune = policy["spec"]["validations"][0]
+    assert "only delete" in prune["message"]
+    assert "request.operation != 'DELETE' || oldObject.metadata" in prune["expression"]
+    assert " object." not in prune["expression"]
 
 
 def test_the_prune_rule_is_rendered_with_the_identity_it_scopes():
@@ -737,8 +753,11 @@ def test_the_prune_rule_is_rendered_with_the_identity_it_scopes():
         sets=DEFAULT_SETS
         + ("security.policies.enabled=true", "apply.rbac.enabled=false")
     )
-    policy = named(rendered, "ClusterPolicy", f"htrflow-batch-rbac-scope-{NAMESPACE}")
-    assert [r["name"] for r in policy["spec"]["rules"]] == ["web-writes-status-only"]
+    assert {
+        o["metadata"]["name"]
+        for o in policies(rendered)
+        if "rbac-scope" in o["metadata"]["name"]
+    } == {f"htrflow-batch-rbac-scope-web-{NAMESPACE}"}
 
 
 # --- D7: the apply identity had no way out of the default deny ------------
@@ -991,14 +1010,21 @@ def test_verification_reads_the_sigstore_bundles_the_release_writes(
 ):
     """The release signs with cosign 3, which stores each signature as a
     Sigstore bundle attached to the image as an OCI referrer and writes no
-    `sha256-<digest>.sig` tag. Kyverno's default attestor type looks only
-    for that tag, so under the production profile it found no signature on
-    any published image and refused every pod in the namespace (audit 0923
-    D-1). `dagger call verify-published` checks the same rule against the
-    real published digests; this pins the field it depends on."""
-    policy = named(prod, "ClusterPolicy", f"htrflow-batch-verify-images-{NAMESPACE}")
-    for entry in policy["spec"]["rules"][0]["verifyImages"]:
-        assert entry["type"] == "SigstoreBundle"
+    `sha256-<digest>.sig` tag. A verifier that looks only for that tag finds
+    no signature on any published image and refuses every pod in the
+    namespace (audit 0923 D-1). The ImageValidatingPolicy's cosign attestor
+    reads the bundles; `dagger call verify-published` checks that against
+    the real published digests. This pins what it is given: the release's
+    identity, and the transparency log the bundle's entry is checked in."""
+    policy = named(
+        prod, "ImageValidatingPolicy", f"htrflow-batch-verify-images-{NAMESPACE}"
+    )
+    (attestor,) = policy["spec"]["attestors"]
+    (identity,) = attestor["cosign"]["keyless"]["identities"]
+    assert identity["subject"] == SIGNING_SUBJECT
+    assert identity["issuer"] == "https://token.actions.githubusercontent.com"
+    assert attestor["cosign"]["ctlog"]["url"].startswith("https://")
+    assert f"attestors.{attestor['name']}" in expressions(policy)
 
 
 # --- the renders every input produces (moved from dagger's text checks) ----
@@ -1048,20 +1074,21 @@ def test_the_production_profile_turns_on_what_the_defaults_leave_off(
     off and Pod Security at baseline -- so an install that follows the page
     enforces none of what this repository built. The profile is where those
     are on, and it renders."""
-    policies = {o["metadata"]["name"] for o in objects(prod, "ClusterPolicy")}
-    assert policies == {
+    assert {o["metadata"]["name"] for o in policies(prod)} == {
         f"htrflow-batch-{name}-{NAMESPACE}"
         for name in (
             "images-pinned",
             "images-allowed",
             "model-revision",
             "verify-images",
-            "rbac-scope",
+            "rbac-scope-web",
             "job-shape",
+            "configmap-keys",
         )
     }
-    for policy in objects(prod, "ClusterPolicy"):
-        assert policy["spec"]["validationFailureAction"] == "Enforce"
+    for policy in policies(prod):
+        assert policy["spec"]["validationActions"] == ["Deny"]
+    assert objects(prod, "ClusterPolicy") == []
 
     values = yaml.safe_load((CHART / "values-prod.yaml").read_text(encoding="utf-8"))
     assert values["security"]["psaEnforce"] == "restricted"
@@ -1809,57 +1836,42 @@ def test_a_tag_is_taken_only_with_the_poc_switch():
     )
 
 
+def _resources(policy: dict) -> list[str]:
+    return [
+        r
+        for rule in policy["spec"]["matchConstraints"]["resourceRules"]
+        for r in rule["resources"]
+    ]
+
+
 def test_a_debug_container_is_checked_by_every_image_policy(prod: list[dict]):
     """`kubectl debug` adds its container through the `pods/ephemeralcontainers`
-    subresource. A rule on kind Pod does not see that request, and one that
-    does is skipped by Kyverno's default `allowExistingViolations` -- the
-    request is an update to a Pod that, as Kyverno reads it, already carries
-    the violation. On the dev cluster a busybox debug container got past
-    both. The Kyverno CLI sends no subresource request, so the shape is held
-    here and was proven against the cluster's admission controller."""
-    policies = {
-        p["metadata"]["name"]: p for p in prod if p.get("kind") == "ClusterPolicy"
-    }
-    for name, policy in policies.items():
-        short = name.removeprefix("htrflow-batch-").rsplit("-", 1)[0]
+    subresource. A policy on pods alone does not see that request: on the
+    dev cluster a busybox debug container got past. The Kyverno CLI sends no
+    subresource request, so the shape is held here and was proven against a
+    cluster's admission controller."""
+    seen = set()
+    for policy in policies(prod):
+        short = policy["metadata"]["name"].removeprefix("htrflow-batch-")
+        short = short.removesuffix(f"-{NAMESPACE}")
         if short not in ("images-allowed", "images-pinned", "verify-images"):
             continue
-        rules = [
-            r
-            for r in policy["spec"]["rules"]
-            if any(
-                "Pod/ephemeralcontainers" in res["resources"]["kinds"]
-                for res in r["match"]["any"]
-            )
-        ]
-        assert rules, (name, "no rule sees the debug subresource")
-        for r in rules:
-            if "validate" in r:
-                assert r["validate"].get("allowExistingViolations") is False, (
-                    name,
-                    r["name"],
-                )
-                assert "ephemeralContainers" in str(r["context"]), (name, r["name"])
+        seen.add(short)
+        assert "pods/ephemeralcontainers" in _resources(policy), short
+        assert "ephemeralContainers" in expressions(policy), short
+    assert seen == {"images-allowed", "images-pinned", "verify-images"}
 
 
 def test_a_policy_that_matches_a_subresource_is_not_a_background_policy(
     prod: list[dict],
 ):
-    """Kyverno's own webhook refuses a ClusterPolicy that matches a
-    subresource kind (`Pod/ephemeralcontainers`) with `background: true` --
-    the chart would not install. The Kyverno CLI the admission tests run
-    does not make that check, so it is made here."""
-    for policy in prod:
-        if policy.get("kind") != "ClusterPolicy":
-            continue
-        kinds = [
-            k
-            for r in policy["spec"]["rules"]
-            for res in r["match"].get("any", [])
-            for k in res.get("resources", {}).get("kinds", [])
-        ]
-        if any("/" in k for k in kinds):
-            assert policy["spec"].get("background") is False, policy["metadata"]["name"]
+    """A background scan replays stored objects; a subresource request
+    (`pods/ephemeralcontainers`) is not one, so a policy that matches it
+    runs at admission only."""
+    for policy in policies(prod):
+        if any("/" in r for r in _resources(policy)):
+            background = policy["spec"]["evaluation"]["background"]
+            assert background["enabled"] is False, policy["metadata"]["name"]
 
 
 def _value_paths(node: dict, prefix: str = "") -> list[str]:
@@ -2358,21 +2370,21 @@ def test_without_the_web_front_its_ingress_guards_have_nothing_to_hold():
 
 def test_without_the_web_front_the_web_identity_rule_is_not_rendered():
     """rbac-scope holds the web identity to its status ConfigMaps; with no
-    web front there is no such identity, and a policy with no rules at all
-    is one Kyverno refuses, so without the apply identity either the policy
-    is left out whole."""
+    web front there is no such identity and no such policy; without the
+    apply identity either, nothing of rbac-scope is rendered."""
     with_apply = render(
         values="ci/full-values.yaml", sets=("web.enabled=false", "resultsUrl=")
     )
-    scope = named(with_apply, "ClusterPolicy", f"htrflow-batch-rbac-scope-{NAMESPACE}")
-    assert "web-writes-status-only" not in {r["name"] for r in scope["spec"]["rules"]}
+    assert {
+        o["metadata"]["name"]
+        for o in policies(with_apply)
+        if "rbac-scope" in o["metadata"]["name"]
+    } == {f"htrflow-batch-rbac-scope-apply-{NAMESPACE}"}
     alone = render(
         values="ci/full-values.yaml",
         sets=("web.enabled=false", "resultsUrl=", "apply.rbac.enabled=false"),
     )
-    assert f"htrflow-batch-rbac-scope-{NAMESPACE}" not in {
-        o["metadata"]["name"] for o in objects(alone, "ClusterPolicy")
-    }
+    assert not [o for o in policies(alone) if "rbac-scope" in o["metadata"]["name"]]
 
 
 def test_the_install_notes_say_the_web_front_is_off(tmp_path: Path):
