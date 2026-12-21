@@ -15,7 +15,7 @@
 # The mount is optional — without it the stock CA set is used.
 
 # ---- Stage 1: the campaign browser (SvelteKit, adapter-static -> dist/) ----
-FROM oven/bun:1.4.3@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c7b48be39c598 AS spa
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS spa
 WORKDIR /app
 COPY frontend/package.json frontend/bun.lock ./
 # RA hosts sit behind a TLS-intercepting proxy; CI does not — only point bun
@@ -154,7 +154,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # packages a slim base brings along and Trivy keeps flagging (perl,
 # util-linux, ncurses, sqlite, …) are not in it.
 # Nothing execs into this container: the chart probes /healthz over HTTP.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 LABEL org.opencontainers.image.licenses="EUPL-1.2"
 COPY --from=venv /opt/python /opt/python
 COPY --from=venv /app/.venv /app/.venv
