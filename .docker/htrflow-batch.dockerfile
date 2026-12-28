@@ -75,7 +75,7 @@ ADD https://github.com/${HTRFLOW_REPO}.git#${HTRFLOW_REF} /
 # HTRFLOW_REF fails here instead of building something else; a checkout that
 # already has a fix (`make build-wrapper HTRFLOW_SRC=…`) skips it.
 # alpine/git 2.54.0 (multi-arch index digest)
-FROM alpine/git:v2.54.0@sha256:03228d7ded483b0b3e55e1de7fa660d70d3e1bb432fa7021d29e192640de11aa AS htrflow-patched
+FROM alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7 AS htrflow-patched
 COPY --from=htrflow-src / /src/
 COPY .docker/htrflow-alto-subs-escape.patch /tmp/patches/
 WORKDIR /src

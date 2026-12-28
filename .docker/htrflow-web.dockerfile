@@ -15,7 +15,7 @@
 # The mount is optional — without it the stock CA set is used.
 
 # ---- Stage 1: the campaign browser (SvelteKit, adapter-static -> dist/) ----
-FROM oven/bun:1.4.3@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c7b48be39c598 AS spa
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS spa
 WORKDIR /app
 COPY frontend/package.json frontend/bun.lock ./
 # RA hosts sit behind a TLS-intercepting proxy; CI does not — only point bun
@@ -104,7 +104,7 @@ SITE
 # Workspace two-step sync per ra-skills dockerfile/references/python-uv.md:
 # --frozen with only pyprojects bind-mounted (member sources absent), then
 # --locked after COPY. Bind-mount EVERY workspace member's pyproject.toml.
-FROM debian:13-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f AS venv
+FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS venv
 # uv 0.13.1 (multi-arch index digest). uv picks the interpreter build, so
 # it moves with UV_PYTHON: 0.13.0 is the first whose 3.13.16 bundles expat
 # 2.9.0 (CVE-2026-66046 and the others the Debian 2.9.0 update fixed).
@@ -154,7 +154,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # packages a slim base brings along and Trivy keeps flagging (perl,
 # util-linux, ncurses, sqlite, …) are not in it.
 # Nothing execs into this container: the chart probes /healthz over HTTP.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 LABEL org.opencontainers.image.licenses="EUPL-1.2"
 COPY --from=venv /opt/python /opt/python
 COPY --from=venv /app/.venv /app/.venv
